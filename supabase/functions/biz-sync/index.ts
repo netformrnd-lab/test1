@@ -14,6 +14,7 @@
 //         BIZ_PROJECT_ID   = (선택) 기본값은 키 JSON 의 project_id (sq-biz)
 //         BIZ_PILOT_PREFIX = (선택) 요청 제목 앞에 붙는 표시, 기본 "[시범] " · 정식 전환 때 빈 값으로
 //         BIZ_DRY_RUN      = (선택) "1" 이면 그쪽에 아무것도 쓰지 않고 로그만 남김 (첫 점검용)
+//         BIZ_JANDI        = (선택) "1" 이면 요청 생성 때 그쪽 잔디 토픽(그쪽 설정의 웹훅)으로 같은 형식의 알림 전송 (경영지원팀과 합의 후 켬)
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
@@ -305,6 +306,19 @@ Deno.serve(async (req) => {
           await fs.create("documents", { companyName: partner.name, regNumber: partner.reg_no || "", fileName: att.fileName, fileType: att.fileType, fileData: att.fileData, fileSize: att.fileSize, category: "사업자등록증", relatedInvoiceId: reqId, relatedRequestNumber: requestNumber, registeredBy: "aptsquare-sync", registeredByName: REQUESTER, createdAt: now });
         }
         await fs.create("auditLog", { action: "CREATE", entityType: "taxInvoice", entityId: reqId, userId: "aptsquare-sync", userName: REQUESTER, details: `세금계산서 발행 요청(아파트스퀘어 대시보드 자동): ${requestNumber}`, timestamp: now });
+        // 잔디 알림 — 그쪽 화면에서 사람이 요청할 때와 같은 토픽·같은 형식. 경영지원팀 합의(시범 중 알림 없음)에 따라 기본 꺼짐: Secret BIZ_JANDI=1 로 켬.
+        // 웹훅 주소는 그쪽 Firestore appSettings/jandi.webhookUrl(그쪽 설정 화면에서 관리) 을 그대로 읽어 따로 받을 필요가 없음.
+        if ((Deno.env.get("BIZ_JANDI") || "") === "1") {
+          try {
+            const js = await fs.get("appSettings", "jandi"); const url = js && js.webhookUrl;
+            if (url) {
+              const projPhase = [reqDoc.projectName, KIND_LBL[requestKind]].filter(Boolean).join(" · "); const won = (n: Json) => Number(n || 0).toLocaleString("ko-KR") + "원";
+              const payload = { body: `📝 세금계산서 발행 요청 · ${projPhase}`, connectColor: "#2563EB", connectInfo: [{ title: "상세 내용", description: `요청번호: ${requestNumber}\n요청자: ${reqDoc.requesterName}\n거래처: ${partner.name}\n프로젝트/단계: ${projPhase}\n공급가액: ${won(reqDoc.amount)}\n합계금액: ${won(reqDoc.totalAmount)}\n사유: ${reqDoc.reason}` }] };
+              const jr = await fetch(String(url), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+              log("push", "jandi", jr.ok ? "잔디 알림 전송" : "잔디 응답 오류 " + jr.status, { ok: jr.ok, ref: reqId, site: apt.name });
+            } else log("push", "jandi", "그쪽 설정(appSettings/jandi)에 웹훅 주소가 없어 알림 생략", { ok: false, ref: reqId, site: apt.name });
+          } catch (e) { log("push", "jandi", "잔디 알림 실패: " + ((e as Error).message || String(e)), { ok: false, ref: reqId, site: apt.name }); }
+        }
         await db.from("receivable_items").update({ biz_push: "sent", biz_push_at: now, biz_error: null, biz_request_id: reqId, biz_request_no: requestNumber, biz_request_status: "요청", biz_synced_at: now }).in("id", grp.map((g) => g.id));
         if (certSent) await db.from("partners").update({ biz_cert_sent_at: now }).eq("id", partner.id);
         grp.forEach((g) => { g.biz_push = "sent"; g.biz_request_id = reqId; g.biz_request_no = requestNumber; g.biz_request_status = "요청"; });

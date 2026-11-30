@@ -105,6 +105,18 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   await pg.evaluate(()=>{ window.__calls.length=0 }); await pg.evaluate((id)=>submitArRequest(id),d9); await pg.waitForTimeout(150)
   const s9d=await pg.evaluate((cid)=>{ const c=SCONTRACTS.find(x=>x.id===cid); const i=arItems(cid).find(x=>x.kind==='down'); const calls=window.__calls.map(x=>x.table+'.'+x.op); return {pid:c.partner_id,sync:c.biz_sync,push:i.biz_push,order:calls.indexOf('site_contracts.update')<calls.indexOf('receivable_items.update')} },cid3)
   ok(s9d.pid&&s9d.sync===true&&s9d.push==='pending'&&s9d.order,'청구 요청에서 거래처·연동 저장(계약 건 먼저) → 전송 대기')
+  // 9b) 청구 요청 모달 첨부: 계약서를 여기서 올리면 contracts 표(공사관리)에 저장
+  const cidA=await pg.evaluate(()=>{ const c=aptContracts('a6')[0]; c.biz_sync=true; c.partner_id=PARTNERS[0].id; const its=arItems(c.id); its.forEach(i=>{ i.request_at=null; i.paid_amount=null; i.status='open'; i.biz_push=null; i.biz_request_id=null }); return c.id })
+  const dA=await pg.evaluate((cid)=>arItems(cid).find(i=>i.kind==='down').id,cidA)
+  await pg.evaluate((id)=>openArRequest(id),dA); await pg.waitForTimeout(60)
+  const a1=await pg.evaluate(()=>({txt:document.querySelector('#modalBox').textContent.replace(/\s+/g,' '),ci:!!document.getElementById('arq-contract'),ce:!!document.getElementById('arq-cert')}))
+  ok(/첨부 \(경영지원팀 요청에 함께 보내요\)/.test(a1.txt)&&/첫 요청/.test(a1.txt)&&a1.ci&&a1.ce&&/공사관리에 올린 계약서 없음/.test(a1.txt),'청구 요청 모달: 첨부 칸(사업자등록증 · 계약서 파일 입력) · 첫 요청 안내')
+  await pg.setInputFiles('#arq-contract',{name:'영통_감리계약서.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 test')})
+  await pg.evaluate(()=>{ window.__calls.length=0 }); await pg.evaluate((id)=>submitArRequest(id),dA); await pg.waitForTimeout(200)
+  const a2=await pg.evaluate((cid)=>{ const f=CONTRACTS.find(x=>x.site_contract_id===cid); const i=arItems(cid).find(x=>x.kind==='down'); return {f:f&&{name:f.name,kind:f.kind,apt:f.apartment_id,path:f.file_url},push:i.biz_push,calls:window.__calls.map(x=>x.table+'.'+x.op)} },cidA)
+  ok(a2.f&&a2.f.name==='영통_감리계약서.pdf'&&a2.f.kind==='pdf'&&a2.f.apt==='a6'&&/^a6\//.test(a2.f.path)&&a2.push==='pending'&&a2.calls.includes('contracts.insert'),'모달에서 올린 계약서 → contracts 표에 공사관리와 같은 경로로 저장 → 요청 전송 대기')
+  await pg.evaluate(()=>{ go('projects'); openProj('a6') }); await pg.waitForTimeout(120)
+  const a3=await pg.evaluate(()=>document.querySelector('#projDetail').textContent.replace(/\s+/g,' ')); ok(/영통_감리계약서\.pdf/.test(a3),'현장 상세 계약서 카드에도 같은 파일이 보임')
   // 10) 대조 기능
   await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[
     {site:'대전 파밀리에아파트',contract_id:'x1',seq:1,stage:'공사중',contract_amount:12000000,biz_sync:true,linked:true,match:'linked',their:{id:'B1',complex:'대전 파밀리에',name:'외벽 감리',client:'(주)가나건설',total:12000000},ours:[{kind:'down',amount:6000000,invoice_at:'2026-11-26',paid_amount:null},{kind:'final',amount:6000000}],theirs:[{phase:'downPayment',kinds:['down'],amount:6000000,requestNo:'TIR-26-0003',status:'발행완료',issueDate:'2026-11-26',total:6000000,depSum:6000000,depDate:'2026-11-28'},{phase:'finalPayment',kinds:['final'],amount:6000000}]},

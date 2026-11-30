@@ -2829,20 +2829,48 @@ function arPartnerInline(c){ if(!bizOn())return ''; const p=partnerOf(c.partner_
 function arKindOptions(c,i){ const items=arItems(c.id); const other=k=>items.find(x=>x.kind===k&&x.id!==i.id&&arItemAmount(c,x)>0&&!x.request_at&&!arItemDone(c,x)); const opts=[[i.kind,BIZ_PHASE_LBL[i.kind]+' '+arItemAmount(c,i).toLocaleString()+'원']];
   const pair=i.kind==='down'?other('final'):(i.kind==='final'?other('down'):null); if(pair)opts.push(['downAndFinal','계약금+잔금 한 번에 '+(arItemAmount(c,i)+arItemAmount(c,pair)).toLocaleString()+'원 (세금계산서 1장)']); return opts; }
 function bizExistingReq(c,i){ if(!c||!c.biz_contract_id)return null; const b=BIZC.find(x=>x.id===c.biz_contract_id); const ph=b&&b.phases&&b.phases[{down:'downPayment',mid:'interimPayment',final:'finalPayment'}[i.kind]]; return (ph&&ph.invoiceId)||i.biz_request_id||null; }
+// 청구 요청 모달의 첨부 칸 — 계약서는 공사관리 계약서 카드와 같은 저장소(contracts)를 쓰므로 여기서 올리면 현장 상세에도 그대로 보임
+function arqContractFiles(c){ return CONTRACTS.filter(f=>f.apartment_id===c.apartment_id&&(!f.site_contract_id||f.site_contract_id===c.id)); }
+function arqAttachHtml(c,p){ const files=arqContractFiles(c); const first=!arItems(c.id).some(i=>i.biz_request_id);
+  const cert=p?(p.biz_cert_sent_at?'<span class="pill ok" style="font-size:10px;padding:1px 6px">경영지원에 전달됨 · 생략</span>':(p.biz_cert_path?`<span class="link" onclick="openPartnerCert('${p.id}')">${esc(p.biz_cert_name||'파일')}</span>`:'<span class="pill red" style="font-size:10px;padding:1px 6px">없음</span>')):'<span class="mut">거래처를 먼저 고르세요</span>';
+  return `<div class="ar-sec" style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px"><div class="ar-sh" style="margin-bottom:6px"><b>첨부 (경영지원팀 요청에 함께 보내요)</b><span class="mut" style="font-size:11.5px">${first?'이 계약 건의 첫 요청 → 사업자등록증·계약서 첨부':'두 번째 요청부터는 첨부 생략 (그쪽 계약에 이미 있음)'}</span></div>
+    <div style="display:grid;grid-template-columns:110px 1fr;gap:6px 10px;font-size:12.5px;align-items:center">
+      <span style="font-weight:700">사업자등록증</span><span>${cert}${p&&!p.biz_cert_path&&!p.biz_cert_sent_at?` <input id="arq-cert" type="file" accept="image/*,application/pdf" style="font-size:12px;margin-left:6px">`:''}</span>
+      <span style="font-weight:700">계약서</span><span>${files.length?files.map(f=>`<span class="pill gray" style="font-size:10.5px;padding:1px 7px;margin:0 4px 4px 0;cursor:pointer" title="열기" onclick="openContractFile('${esc(f.file_url)}','${f.kind}')">${esc(f.name||'계약서')}</span>`).join(''):'<span class="pill red" style="font-size:10px;padding:1px 6px">공사관리에 올린 계약서 없음</span>'}<div style="margin-top:4px"><input id="arq-contract" type="file" accept="application/pdf,image/*" multiple style="font-size:12px"> <span class="mut" style="font-size:11px">여기서 올리면 공사관리 계약서 카드에도 함께 저장돼요</span></div></span>
+    </div></div>`; }
+async function arqUploadAttachments(c){ const a=arAptOf(c); const msg=$('m-msg');
+  // 계약서 → contracts 버킷 + contracts 표 (공사관리와 동일 경로)
+  const cf=($('arq-contract')||{}).files||[];
+  for(const fl of cf){ let f=fl; if(f.type!=='application/pdf')f=await compressImage(f); if(f.size>10*1024*1024)throw new Error('계약서 '+fl.name+' 이(가) 10MB 를 넘어요');
+    if(msg){ msg.textContent='계약서 올리는 중… '+fl.name; msg.style.color='var(--mut)'; }
+    const safe=(f.name||'contract').replace(/[^\w.\-]/g,'_'); const path=c.apartment_id+'/'+Date.now()+'_'+safe;
+    const {error:ue}=await sb.storage.from('contracts').upload(path,f,{upsert:false}); if(ue)throw new Error('계약서 업로드 실패: '+ue.message);
+    const row={apartment_id:c.apartment_id,name:fl.name,file_url:path,kind:f.type==='application/pdf'?'pdf':'image',site_contract_id:c.id};
+    const {data,error}=await sb.from('contracts').insert(row).select('*').single(); if(error)throw new Error('계약서 등록 실패: '+error.message); CONTRACTS.unshift(data||{id:'tmp'+Date.now(),created_at:new Date().toISOString(),...row}); }
+  // 사업자등록증 → partner-docs + partners
+  const pc=($('arq-cert')||{}).files||[]; const p=partnerOf(c.partner_id);
+  if(pc[0]&&p){ const file=pc[0]; if(file.size>10*1024*1024)throw new Error('사업자등록증은 10MB 이하여야 해요'); if(msg){ msg.textContent='사업자등록증 올리는 중…'; }
+    const safe=(file.name||'cert').replace(/[^\w.\-]/g,'_'); const path='partners/'+p.id+'/'+Date.now()+'_'+safe;
+    const {error:ue}=await sb.storage.from('partner-docs').upload(path,file,{upsert:false,contentType:file.type||undefined}); if(ue)throw new Error('사업자등록증 업로드 실패: '+ue.message);
+    const patch={biz_cert_path:path,biz_cert_name:file.name,biz_cert_type:file.type||null,biz_cert_at:new Date().toISOString(),biz_cert_sent_at:null,updated_at:new Date().toISOString()};
+    const {error}=await sb.from('partners').update(patch).eq('id',p.id); if(error)throw new Error('사업자등록증 저장 실패: '+error.message); Object.assign(p,patch); }
+  if(cf.length&&curProj&&curProj.id===a.id)try{renderProj();}catch(e){} }
 function arqSyncNote(){ const on=!!(($('sc-bizsync')||{}).checked); const a=$('arq-on'), b=$('arq-off'); if(a)a.style.display=on?'':'none'; if(b)b.style.display=on?'none':''; }
 function openArRequest(itemId){ const i=RITEMS.find(x=>x.id===itemId); if(!i)return; const c=SCONTRACTS.find(x=>x.id===i.site_contract_id); if(!c)return; const a=arAptOf(c); const p=partnerOf(c.partner_id); const opts=arKindOptions(c,i); const sync=bizOn()&&c.biz_sync; const dup=bizOn()?bizExistingReq(c,i):null;
   openModal(mHead('청구 요청 · '+esc(a.name))+`<div class="pj-sub" style="margin:-6px 0 10px">${esc(scShort(c))} · 계약금액 ${arFee(c)!=null?arFee(c).toLocaleString()+'원':'-'} (VAT 포함)</div>
     <div class="fld"><label>청구 구분</label>${opts.map(([k,l],n)=>`<label style="display:flex;align-items:center;gap:8px;padding:5px 0;cursor:pointer;font-size:13px"><input type="radio" name="arq-kind" value="${k}" ${n===0?'checked':''} style="margin:0"> ${l}</label>`).join('')}</div>
     <div class="frow"><div class="fld"><label>청구 요청일 (회수 알림 기준일)</label><input id="arq-date" type="date" value="${isoDate(new Date())}"></div><div class="fld"><label>발행 사유 메모 (선택)</label><input id="arq-memo" placeholder="예: 착공 후 계약금 청구"></div></div>
     ${bizOn()?`<div style="border-top:1px solid var(--line2);margin:4px 0 10px"></div>${contractPartnerFields(c).replace('id="sc-bizsync"','id="sc-bizsync" onchange="arqSyncNote()"')}`:''}
+    ${bizOn()?arqAttachHtml(c,p):''}
     ${dup?`<div style="background:var(--amber-soft);border-radius:9px;padding:9px 12px;font-size:12px;color:var(--amber);margin-bottom:8px"><b>경영지원팀 시스템에 이미 이 단계의 요청이 있어요</b> (예전에 직접 올린 건). 새 요청을 만들지 않고 그 요청에 연결만 하며, 발행·입금은 거기서 가져와요.</div>`:''}
     ${bizOn()?`<div id="arq-on" style="${sync?'':'display:none;'}background:var(--blue-soft);border-radius:9px;padding:9px 12px;font-size:12px;color:var(--blue);margin-bottom:8px"><b>경영지원팀 시스템으로 자동 전송</b> (다음 동기화 때 그쪽 요청 목록에 생성 · 거래처 ${p?esc(p.name):'위에서 선택'}${p&&!p.biz_cert_path&&!p.biz_cert_sent_at?' · <b style="color:var(--red)">사업자등록증 없음</b> (첫 요청엔 필요 · 거래처 명부에서 올리기)':''}${p&&p.biz_cert_sent_at?' · 사업자등록증은 이미 전달되어 생략':''})</div><div id="arq-off" style="${sync?'display:none;':''}font-size:11.5px;color:var(--mut);margin-bottom:8px">연동을 체크하지 않으면 콘솔 기록만 남고, 발행 요청은 기존 방식으로 전달해요</div>`:''}
     <div class="mmsg" id="m-msg"></div><div class="modal-actions"><span style="flex:1"></span><button class="b line" onclick="closeModal()">취소</button><button class="b blue" onclick="submitArRequest('${i.id}')">청구 요청</button></div>`); }
 async function submitArRequest(itemId){ const i=RITEMS.find(x=>x.id===itemId); if(!i)return; const c=SCONTRACTS.find(x=>x.id===i.site_contract_id); if(!c)return; const kind=(document.querySelector('input[name="arq-kind"]:checked')||{}).value||i.kind; const d=(($('arq-date')||{}).value||'').trim()||isoDate(new Date()); const memo=(($('arq-memo')||{}).value||'').trim()||null; const msg=$('m-msg');
   // 모달 안에서 고른 거래처·연동을 계약 건에 먼저 저장 (계약 건 수정으로 안 가도 되게)
   if(bizOn()&&$('sc-partner')){ let pf={}; try{ pf=await readContractPartner(); }catch(e){ msg.textContent=e.message; msg.style.color='var(--red)'; return; } if(pf.partner_id!==(c.partner_id||null)||!!pf.biz_sync!==!!c.biz_sync){ const {error}=await sb.from('site_contracts').update({...pf,updated_at:new Date().toISOString()}).eq('id',c.id); if(error){ msg.textContent='거래처 저장 실패: '+error.message; msg.style.color='var(--red)'; return; } Object.assign(c,pf); } }
-  const sync=bizOn()&&c.biz_sync; const p=partnerOf(c.partner_id);
+  const sync=bizOn()&&c.biz_sync; let p=partnerOf(c.partner_id);
   if(sync&&!p){ msg.textContent='경영지원 연동을 켜려면 거래처를 골라 주세요'; msg.style.color='var(--red)'; return; }
+  if(bizOn()){ try{ await arqUploadAttachments(c); }catch(e){ msg.textContent=e.message; msg.style.color='var(--red)'; return; } p=partnerOf(c.partner_id); }
   if(sync&&p&&!p.biz_cert_path&&!p.biz_cert_sent_at&&!confirm('사업자등록증이 없어요. 경영지원팀 첫 요청에는 필요해요.\n그래도 요청을 보낼까요? (거래처 명부에서 올리면 다음 요청부터 첨부돼요)'))return;
   const targets=kind==='downAndFinal'?arItems(c.id).filter(x=>x.kind==='down'||x.kind==='final'):[i]; const group=kind==='downAndFinal'?('g'+Date.now().toString(36)):null;
   for(const t of targets){ const ok=await arUpdateItem(t.id,{request_at:d,request_by:arMe(),request_kind:kind,biz_group:group,request_memo:memo,check1_at:null,check1_result:null,check2_at:null,check2_result:null,mail_at:null,call_at:null,last_check_at:null,biz_push:sync?'pending':null,biz_push_at:null,biz_error:null}); if(!ok)return; }

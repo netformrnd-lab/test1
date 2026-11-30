@@ -200,7 +200,8 @@ Deno.serve(async (req) => {
     }
 
     // 우리 데이터
-    const { data: ours } = await db.from("site_contracts").select("*").eq("biz_sync", true);
+    // 읽기(발행·입금 반영)는 "연동 체크" 또는 "그쪽 계약 연결"이 된 모든 계약 건. 쓰기(요청 생성)는 연동 체크 + 거래처가 있는 건만(전송 대기 항목은 연동 체크 때만 생김)
+    const { data: ours } = await db.from("site_contracts").select("*").or("biz_sync.eq.true,biz_contract_id.not.is.null");
     const contracts: Json[] = ours || [];
     const aptIds = [...new Set(contracts.map((c) => c.apartment_id))];
     const { data: apts } = aptIds.length ? await db.from("apartments").select("id,name,address,region").in("id", aptIds) : { data: [] };
@@ -215,7 +216,7 @@ Deno.serve(async (req) => {
     const amountOf = (c: Json, i: Json) => i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(c.contract_amount, ratioOf(c))[i.kind] || 0);
 
     // ② 자동 연결 (단지명 정확히 하나만 일치)
-    const unlinked = contracts.filter((c) => !c.biz_contract_id).map((c) => ({ id: c.id, aptName: aptOf(c.apartment_id).name }));
+    const unlinked = contracts.filter((c) => c.biz_sync && !c.biz_contract_id).map((c) => ({ id: c.id, aptName: aptOf(c.apartment_id).name }));
     for (const m of matchContracts(unlinked, theirContracts.map((t) => ({ id: t.id, complex_name: t.complexName || t.ctComplexName || "" })))) {
       const t = theirContracts.find((x) => x.id === m.bizId)!; const c = csOf(m.ourId)!;
       const name = [t.complexName || t.ctComplexName, t.contractName].filter(Boolean).join(" · ");

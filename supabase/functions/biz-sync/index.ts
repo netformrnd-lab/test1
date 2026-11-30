@@ -328,6 +328,20 @@ Deno.serve(async (req) => {
         }
         const c = csOf(grp[0].site_contract_id)!;
         const ourItems: OurItem[] = grp.map((i) => ({ ...i, amount: amountOf(c, i) }));
+        // 거래처 자동 등록: 그쪽 요청에 적힌 거래처(정식 상호·사업자번호·대표자·이메일·주소·업태·종목)를 우리 거래처 명부에 넣고 계약 건에 연결
+        //  → 과거 현장은 거래처를 손으로 등록하지 않아도 되고, 사업자등록증은 그쪽에 이미 있으므로 "전달됨"으로 표시
+        const rp: Json = r as Json;
+        if (!c.partner_id && rp.partnerCompanyName) {
+          const nrm = (x: Json) => String(x || "").replace(/[\s\-]/g, "");
+          let pt = (partners || []).find((p: Json) => (rp.partnerRegNumber && nrm(p.reg_no) === nrm(rp.partnerRegNumber)) || nrm(p.name) === nrm(rp.partnerCompanyName));
+          if (!pt) {
+            const row = { name: String(rp.partnerCompanyName).trim(), reg_no: rp.partnerRegNumber || null, rep_name: rp.partnerRepName || null, email: rp.partnerEmail || null, address: rp.partnerAddress || null, biz_type: rp.partnerBusinessType || null, biz_item: rp.partnerBusinessItem || null, biz_cert_sent_at: now, note: `경영지원 시스템 요청(${rp.requestNumber || reqId})에서 자동 등록`, created_by: REQUESTER };
+            const { data: np, error: pe } = await db.from("partners").insert(row).select("*").single();
+            if (pe) log("pull", "partner", "거래처 자동 등록 실패: " + pe.message, { ok: false, ref: reqId, site: aptOf(c.apartment_id).name });
+            else { pt = np; (partners as Json[]).push(np); log("pull", "partner", `거래처 자동 등록: ${row.name}${row.reg_no ? " (" + row.reg_no + ")" : ""}`, { ref: np.id, site: aptOf(c.apartment_id).name }); }
+          } else if (!pt.biz_cert_sent_at) { await db.from("partners").update({ biz_cert_sent_at: now }).eq("id", pt.id); pt.biz_cert_sent_at = now; }
+          if (pt) { await db.from("site_contracts").update({ partner_id: pt.id, updated_at: now }).eq("id", c.id); c.partner_id = pt.id; }
+        }
         const patches = applyRequestToItems(ourItems, r, deps, now);
         for (const p of patches) {
           const { error } = await db.from("receivable_items").update(p.patch).eq("id", p.id);

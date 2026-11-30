@@ -132,6 +132,8 @@ Deno.serve(async (req) => {
   const flush = async () => { if (logs.length) { await db.from("biz_sync_log").insert(logs.splice(0)); } };
   const now = new Date().toISOString();
   const sum = { contracts: 0, linked: 0, pulled: 0, pushed: 0, errors: 0 };
+  let body: Json = {}; try { body = await req.json(); } catch { body = {}; }
+  const MODE = body && body.mode === "compare" ? "compare" : "sync";   // compare = 읽기만, 우리 표도 건드리지 않고 현장별 대조 결과만 돌려줌
 
   try {
     const saRaw = Deno.env.get("BIZ_SA_JSON");
@@ -158,6 +160,44 @@ Deno.serve(async (req) => {
       if (gone.length) await db.from("biz_contracts").delete().in("id", gone);
     }
     log("pull", "contracts-cache", `그쪽 계약 ${theirContracts.length}건 읽음`);
+
+    // ───────── 대조 모드: 우리 전체 계약 건 ↔ 그쪽 계약·요청·입금 (쓰기 없음) ─────────
+    if (MODE === "compare") {
+      const { data: allC } = await db.from("site_contracts").select("*");
+      const { data: allA } = await db.from("apartments").select("id,name");
+      const { data: allI } = await db.from("receivable_items").select("*");
+      const reqCache = new Map<string, Json>(); const depCache2 = new Map<string, Json>();
+      const getReq = async (id: string) => { if (!reqCache.has(id)) reqCache.set(id, await fs.get("taxInvoiceRequests", id)); return reqCache.get(id); };
+      const getDep = async (id: string) => { if (!depCache2.has(id)) depCache2.set(id, await fs.get("deposits", id)); return depCache2.get(id); };
+      const ratioOf2 = (c: Json) => { const r = c.pay_ratio || {}; const d = Number(r.down), m = Number(r.mid) || 0; return d >= 0 && d <= 100 && !isNaN(d) ? { down: d, mid: m, final: Math.max(0, 100 - d - m) } : { down: 50, mid: 0, final: 50 }; };
+      const used = new Set<string>(); const rows: Json[] = [];
+      for (const c of (allC || [])) {
+        const apt = (allA || []).find((a: Json) => a.id === c.apartment_id); const name = apt ? apt.name : "(현장 없음)"; const n = normName(name);
+        let t: Json = c.biz_contract_id ? theirContracts.find((x) => x.id === c.biz_contract_id) : null; let how = t ? "linked" : "none";
+        if (!t && n) {
+          const ex = theirContracts.filter((x) => normName(x.complexName || x.ctComplexName || "") === n);
+          if (ex.length === 1) { t = ex[0]; how = "name"; } else if (ex.length > 1) how = "multi";
+          else { const part = theirContracts.filter((x) => { const m = normName(x.complexName || x.ctComplexName || ""); return m && (m.includes(n) || n.includes(m)); }); if (part.length === 1) { t = part[0]; how = "partial"; } else if (part.length > 1) how = "multi"; }
+        }
+        const ours = (allI || []).filter((i: Json) => i.site_contract_id === c.id).map((i: Json) => ({ kind: i.kind, amount: i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(c.contract_amount, ratioOf2(c))[i.kind] || 0), request_at: i.request_at, invoice_at: i.invoice_at, invoice_amount: i.invoice_amount, paid_amount: i.paid_amount, paid_at: i.paid_at, status: i.status, biz_request_no: i.biz_request_no }));
+        const theirs: Json[] = [];
+        if (t) {
+          used.add(t.id);
+          for (const ph of ["downPayment", "interimPayment", "finalPayment"]) {
+            const pdata = t[ph]; if (!pdata || typeof pdata !== "object") continue;
+            let r: Json = null; const deps: Json[] = [];
+            if (pdata.invoiceId) { try { r = await getReq(String(pdata.invoiceId)); } catch { r = null; } if (r) for (const did of depositIdsOf(r)) { try { const d = await getDep(did); if (d) deps.push(d); } catch { /* skip */ } } }
+            theirs.push({ phase: ph, kinds: KIND_OF_PHASE[r && r.linkedContractPhase === "downAndFinal" ? "downAndFinal" : ph], amount: Math.round(Number(pdata.amount) || 0), requestNo: r ? r.requestNumber || null : null, status: r ? r.status || null : null, issueDate: r && r.issueDate ? String(r.issueDate).slice(0, 10) : null, total: r ? Math.round(Number(r.totalAmount) || 0) : null, depSum: deps.reduce((s2, d) => s2 + (Math.round(Number(d.amount) || 0)), 0), depDate: deps.map((d) => String(d.depositDate || "").slice(0, 10)).filter(Boolean).sort().pop() || null });
+          }
+        }
+        rows.push({ site: name, contract_id: c.id, seq: c.seq, stage: c.stage, contract_amount: c.contract_amount, biz_sync: !!c.biz_sync, linked: !!c.biz_contract_id, match: how,
+          their: t ? { id: t.id, complex: t.complexName || t.ctComplexName || "", name: t.contractName || "", client: t.clientName || "", total: Math.round(Number(t.totalAmount) || 0), status: t.status || "" } : null, ours, theirs });
+      }
+      const unmatched = theirContracts.filter((x) => !used.has(x.id)).map((x) => ({ id: x.id, complex: x.complexName || x.ctComplexName || "", name: x.contractName || "", client: x.clientName || "", total: Math.round(Number(x.totalAmount) || 0), status: x.status || "" }));
+      log("info", "compare", `대조: 우리 계약 건 ${rows.length} · 그쪽 계약 ${theirContracts.length} · 이름/연결로 맞은 것 ${rows.filter((r) => r.their).length} · 그쪽에만 있는 계약 ${unmatched.length}`);
+      await flush();
+      return json({ ok: true, mode: "compare", rows, unmatched, at: now });
+    }
 
     // 우리 데이터
     const { data: ours } = await db.from("site_contracts").select("*").eq("biz_sync", true);

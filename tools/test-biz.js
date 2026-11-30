@@ -7,7 +7,7 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   const errs=[]; pg.on('pageerror',e=>errs.push(e.message))
   await pg.route(/cdn\.jsdelivr\.net|cdnjs/,r=>r.fulfill({status:200,contentType:'application/javascript',body:''}))
   await pg.addInitScript(()=>{ window.__calls=[]; window.__idc=0
-    const chain=(state)=>new Proxy(function(){},{ get(t,k){ if(k==='then')return (res)=>{ let data=null; if(state.op==='insert'){ const rows=Array.isArray(state.payload)?state.payload:[state.payload]; const w=rows.map(r=>({id:'gen-'+(++window.__idc),created_at:new Date().toISOString(),...r})); data=state.single?w[0]:w } if(state.op==='update'&&state.single)data={...state.payload}; res({data,error:null}) }
+    const chain=(state)=>new Proxy(function(){},{ get(t,k){ if(k==='then')return (res)=>{ let data=null; if(state.op==='invoke'){ data=window.__invokeData||null } if(state.op==='insert'){ const rows=Array.isArray(state.payload)?state.payload:[state.payload]; const w=rows.map(r=>({id:'gen-'+(++window.__idc),created_at:new Date().toISOString(),...r})); data=state.single?w[0]:w } if(state.op==='update'&&state.single)data={...state.payload}; res({data,error:null}) }
         if(k==='data'||k==='error')return null
         if(k==='functions'||k==='storage'||k==='auth')return chain(state)
         return (...args)=>{ const ns={...state}; if(k==='from')ns.table=args[0]; else if(k==='insert'){ns.op='insert';ns.payload=args[0]} else if(k==='update'){ns.op='update';ns.payload=args[0]} else if(k==='delete'){ns.op='delete'} else if(k==='single')ns.single=true; else if(k==='invoke'){ns.op='invoke'; window.__invoked=args} if(['insert','update','delete','upsert'].includes(k))window.__calls.push({table:ns.table,op:k,payload:args[0]}); return chain(ns) } }, apply(){ return chain(state) } })
@@ -90,6 +90,28 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   await pg.evaluate(()=>{ window.__sheets={}; window.XLSX={utils:{book_new:()=>({}),json_to_sheet:r=>r,book_append_sheet:(wb,ws,n)=>{window.__sheets[n]=ws}},writeFile:()=>{}}; exportArExcel() })
   const xl=await pg.evaluate(()=>Object.keys((window.__sheets['청구 항목']||[{}])[0]||{}))
   ok(xl.includes('청구구분')&&xl.includes('경영지원요청번호')&&xl.includes('경영지원상태'),'엑셀 청구 항목 시트에 청구구분 · 경영지원 열')
+  // 9) 간소화: 현장 추가 모달에 거래처·연동 칸, 청구 요청 모달에서 거래처·연동 지정
+  await pg.evaluate(()=>{ closeModal(); openAptAdd() }); await pg.waitForTimeout(60)
+  const s9=await pg.evaluate(()=>({partner:!!document.getElementById('sc-partner'),sync:!!document.getElementById('sc-bizsync'),sf:!!document.getElementById('m-sf'),lbl:[...document.querySelectorAll('#modalBox label')].map(l=>l.textContent).join('|')}))
+  ok(s9.partner&&s9.sync&&!s9.sf&&/VAT 포함/.test(s9.lbl),'현장 추가 모달: 거래처·연동 칸 포함 · 감리비 칸 제거 · VAT 포함 안내')
+  const cid3=await pg.evaluate(()=>{ const c=aptContracts('a4')[0]; c.partner_id=null; c.biz_sync=false; const its=arItems(c.id); its.forEach(i=>{ i.request_at=null; i.paid_amount=null; i.status='open'; i.biz_push=null }); return c.id })
+  const d9=await pg.evaluate((cid)=>arItems(cid).find(i=>i.kind==='down').id,cid3)
+  await pg.evaluate((id)=>openArRequest(id),d9); await pg.waitForTimeout(60)
+  const s9b=await pg.evaluate(()=>({partner:!!document.getElementById('sc-partner'),on:document.getElementById('arq-on').style.display,off:document.getElementById('arq-off').style.display}))
+  ok(s9b.partner&&s9b.on==='none'&&s9b.off!=='none','청구 요청 모달: 연동 꺼진 계약 건 → 거래처 select + 연동 체크 제공 · 안내는 "기존 방식"')
+  await pg.selectOption('#sc-partner',{index:1}); await pg.check('#sc-bizsync'); await pg.evaluate(()=>arqSyncNote())
+  const s9c=await pg.evaluate(()=>document.getElementById('arq-on').style.display); ok(s9c!=='none','연동 체크하면 자동 전송 안내로 전환')
+  await pg.evaluate(()=>{ window.__calls.length=0 }); await pg.evaluate((id)=>submitArRequest(id),d9); await pg.waitForTimeout(150)
+  const s9d=await pg.evaluate((cid)=>{ const c=SCONTRACTS.find(x=>x.id===cid); const i=arItems(cid).find(x=>x.kind==='down'); const calls=window.__calls.map(x=>x.table+'.'+x.op); return {pid:c.partner_id,sync:c.biz_sync,push:i.biz_push,order:calls.indexOf('site_contracts.update')<calls.indexOf('receivable_items.update')} },cid3)
+  ok(s9d.pid&&s9d.sync===true&&s9d.push==='pending'&&s9d.order,'청구 요청에서 거래처·연동 저장(계약 건 먼저) → 전송 대기')
+  // 10) 대조 기능
+  await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[
+    {site:'대전 파밀리에아파트',contract_id:'x1',seq:1,stage:'공사중',contract_amount:12000000,biz_sync:true,linked:true,match:'linked',their:{id:'B1',complex:'대전 파밀리에',name:'외벽 감리',client:'(주)가나건설',total:12000000},ours:[{kind:'down',amount:6000000,invoice_at:'2026-11-26',paid_amount:null},{kind:'final',amount:6000000}],theirs:[{phase:'downPayment',kinds:['down'],amount:6000000,requestNo:'TIR-26-0003',status:'발행완료',issueDate:'2026-11-26',total:6000000,depSum:6000000,depDate:'2026-11-28'},{phase:'finalPayment',kinds:['final'],amount:6000000}]},
+    {site:'수원 매탄임광아파트',contract_id:'x2',seq:1,stage:'준공처리중',contract_amount:3080000,biz_sync:false,linked:false,match:'name',their:{id:'B7',complex:'수원 매탄임광',name:'감리',client:'ㅇㅇ건설',total:3080000},ours:[{kind:'down',amount:1540000,invoice_at:'2026-11-24',paid_amount:1540000},{kind:'final',amount:1540000,invoice_at:'2026-11-24'}],theirs:[{phase:'downPayment',kinds:['down'],amount:1540000,requestNo:'TIR-26-0001',status:'발행완료',issueDate:'2026-10-02',total:1540000,depSum:1540000,depDate:'2026-10-10'},{phase:'finalPayment',kinds:['final'],amount:1540000,requestNo:'TIR-26-0002',status:'발행완료',issueDate:'2026-11-20',total:1540000,depSum:0}]},
+    {site:'없는현장',contract_id:'x3',seq:1,stage:'계약',contract_amount:1000000,biz_sync:false,linked:false,match:'none',their:null,ours:[],theirs:[]}],unmatched:[{id:'B9',complex:'모르는단지',name:'x',client:'y',total:5,status:'진행중'}]}; openBizPanel(); return bizCompare() }); await pg.waitForTimeout(200)
+  const c10=await pg.evaluate(()=>({txt:document.querySelector('#bizRoot').textContent.replace(/\s+/g,' '),pills:[...document.querySelectorAll('#bizRoot .ar-sec .ar-table tbody .pill')].map(p=>p.textContent),link:[...document.querySelectorAll('#bizRoot button')].filter(b=>b.textContent==='이 계약과 연결').length}))
+  ok(/경영지원팀 데이터 대조/.test(c10.txt)&&/일치 1 · 차이 1 · 미매칭 1/.test(c10.txt)&&/입금 0 vs 그쪽 6,000,000/.test(c10.txt)&&c10.link===1&&/그쪽에만 있는 계약 1건/.test(c10.txt),'대조 표: 일치/차이/미매칭 판정 · 입금 차이 설명 · 미연결 건 "이 계약과 연결" · 그쪽에만 있는 계약')
+  if(!/일치 1 · 차이 1 · 미매칭 1/.test(c10.txt))console.log('   cmp:',c10.txt.slice(0,600))
   if(OUT){ await pg.evaluate(()=>{ go('receivables'); renderReceivables(); openBizPanel() }); await pg.waitForTimeout(150); await pg.screenshot({path:OUT,fullPage:false}); await pg.evaluate((id)=>openArRequest(id),downId); await pg.waitForTimeout(120); await pg.screenshot({path:OUT.replace('.png','-request.png'),fullPage:false}) }
   console.log('alerts:',await pg.evaluate(()=>window.__alerts||[])); console.log('errors:',errs.filter(e=>!/reading 'user'|getUser/.test(e))); console.log(fails?'FAIL '+fails:'ALL PASS'); await b.close(); process.exit(fails?1:0)
 })()

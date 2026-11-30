@@ -12,9 +12,10 @@
 // 비밀값: BIZ_SA_JSON      = 경영지원팀이 준 서비스 계정 키 JSON 파일 내용 전체 (한 줄로 붙여넣기)
 //         BIZ_SYNC_SECRET  = pg_cron 이 x-sync-secret 헤더로 보내는 긴 임의 문자열 (migration-biz-sync.sql 8) 참고)
 //         BIZ_PROJECT_ID   = (선택) 기본값은 키 JSON 의 project_id (sq-biz)
-//         BIZ_PILOT_PREFIX = (선택) 요청 제목 앞에 붙는 표시, 기본 "[시범] " · 정식 전환 때 빈 값으로
+//         BIZ_PILOT_PREFIX = (선택) 요청 제목 앞에 붙는 표시. 기본 없음(정식 운영). 시범 표시가 필요하면 "[시범] "
+//         BIZ_ATTACH_CONTRACT = (선택) "0" 이면 계약서 첨부 안 함. 기본은 계약 건의 첫 요청에 콘솔의 계약서 파일을 첨부
 //         BIZ_DRY_RUN      = (선택) "1" 이면 그쪽에 아무것도 쓰지 않고 로그만 남김 (첫 점검용)
-//         BIZ_JANDI        = (선택) "1" 이면 요청 생성 때 그쪽 잔디 토픽(그쪽 설정의 웹훅)으로 같은 형식의 알림 전송 (경영지원팀과 합의 후 켬)
+//         BIZ_JANDI        = (선택) "0" 이면 잔디 알림 끔. 기본은 요청 생성 때 그쪽 잔디 토픽(그쪽 설정의 웹훅)으로 같은 형식의 알림 전송 (경영지원팀 요청)
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
@@ -33,7 +34,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
-const PREFIX = Deno.env.get("BIZ_PILOT_PREFIX") ?? "[시범] ";
+const PREFIX = Deno.env.get("BIZ_PILOT_PREFIX") ?? "";   // 정식 운영: 접두어 없음. 시범 표시가 필요하면 Secret 에 "[시범] " 를 넣음
 const DRY = (Deno.env.get("BIZ_DRY_RUN") || "") === "1";
 const REQUESTER = "아파트스퀘어 대시보드";
 
@@ -285,6 +286,25 @@ Deno.serve(async (req) => {
             certSent = true;
           }
         }
+        // 계약서 첨부 — 이 계약 건의 첫 요청에만(이후 요청은 그쪽 계약에 이미 붙어 있음). 콘솔 계약서 파일(contracts: 이 계약 건 것 + 현장 공통), 파일당 10MB 이하
+        const firstReq = !items.some((i) => i.site_contract_id === c.id && i.biz_request_id && !grp.includes(i));
+        if (firstReq && (Deno.env.get("BIZ_ATTACH_CONTRACT") || "1") !== "0") {
+          const { data: cfiles } = await db.from("contracts").select("id,name,file_url,kind,site_contract_id").eq("apartment_id", c.apartment_id).order("created_at", { ascending: true });
+          const mine = (cfiles || []).filter((f: Json) => f.file_url && (!f.site_contract_id || f.site_contract_id === c.id)).slice(0, 5);
+          for (const f of mine) {
+            try {
+              let bytes: Uint8Array | null = null; let type = f.kind === "pdf" ? "application/pdf" : "image/jpeg";
+              if (/^https?:\/\//i.test(f.file_url)) { const r2 = await fetch(f.file_url); if (r2.ok) { type = r2.headers.get("content-type") || type; bytes = new Uint8Array(await r2.arrayBuffer()); } }
+              else { const { data: b2, error: e2 } = await db.storage.from("contracts").download(f.file_url); if (!e2 && b2) { type = b2.type || type; bytes = new Uint8Array(await b2.arrayBuffer()); } }
+              if (!bytes) { log("push", "attach", `계약서 파일을 읽지 못해 첨부 생략: ${f.name || f.file_url}`, { ok: false, ref: f.id, site: apt.name }); continue; }
+              if (bytes.length > 10 * 1024 * 1024) { log("push", "attach", `계약서가 10MB 를 넘어 첨부 생략: ${f.name || ""}`, { ok: false, ref: f.id, site: apt.name }); continue; }
+              const dataUrl = `data:${type};base64,${bytesToBase64(bytes)}`;
+              const blobId = DRY ? "dry-run" : await fs.uploadBlob(dataUrl, type, bytes.length);
+              attachments.push({ fileName: f.name || "계약서", fileType: type, fileData: { __blobRef: blobId }, fileSize: bytes.length, category: "contract", uploadedAt: now });
+            } catch (e) { log("push", "attach", "계약서 첨부 실패: " + ((e as Error).message || String(e)), { ok: false, ref: f.id, site: apt.name }); }
+          }
+          if (!mine.length) log("push", "attach", "콘솔에 올라간 계약서 파일이 없어 첨부 없이 요청", { ok: false, ref: c.id, site: apt.name });
+        }
         const input: PushInput = { items: pItems, requestKind, contract: c, apt, partner, amounts, prefix: PREFIX, requestNumber, requesterName: REQUESTER, attachments, now };
         const reqDoc = buildRequestDoc(input);
         if (DRY) { log("push", "create-request", `[DRY] ${requestNumber} ${KIND_LBL[requestKind]} ${reqDoc.totalAmount}원 → ${partner.name} (쓰지 않음)`, { ref: grp[0].id, site: apt.name }); continue; }
@@ -303,12 +323,12 @@ Deno.serve(async (req) => {
         }
         await fs.set(`taxInvoiceRequests/${reqId}`, { linkedContractId: bizContractId, linkedContractPhase: PHASE_OF_KIND[requestKind], updatedAt: now }, ["linkedContractId", "linkedContractPhase", "updatedAt"]);
         for (const att of attachments) {
-          await fs.create("documents", { companyName: partner.name, regNumber: partner.reg_no || "", fileName: att.fileName, fileType: att.fileType, fileData: att.fileData, fileSize: att.fileSize, category: "사업자등록증", relatedInvoiceId: reqId, relatedRequestNumber: requestNumber, registeredBy: "aptsquare-sync", registeredByName: REQUESTER, createdAt: now });
+          await fs.create("documents", { companyName: partner.name, regNumber: partner.reg_no || "", fileName: att.fileName, fileType: att.fileType, fileData: att.fileData, fileSize: att.fileSize, category: att.category === "contract" ? "계약서" : "사업자등록증", relatedInvoiceId: reqId, relatedRequestNumber: requestNumber, registeredBy: "aptsquare-sync", registeredByName: REQUESTER, createdAt: now });
         }
         await fs.create("auditLog", { action: "CREATE", entityType: "taxInvoice", entityId: reqId, userId: "aptsquare-sync", userName: REQUESTER, details: `세금계산서 발행 요청(아파트스퀘어 대시보드 자동): ${requestNumber}`, timestamp: now });
         // 잔디 알림 — 그쪽 화면에서 사람이 요청할 때와 같은 토픽·같은 형식. 경영지원팀 합의(시범 중 알림 없음)에 따라 기본 꺼짐: Secret BIZ_JANDI=1 로 켬.
         // 웹훅 주소는 그쪽 Firestore appSettings/jandi.webhookUrl(그쪽 설정 화면에서 관리) 을 그대로 읽어 따로 받을 필요가 없음.
-        if ((Deno.env.get("BIZ_JANDI") || "") === "1") {
+        if ((Deno.env.get("BIZ_JANDI") || "1") !== "0") {
           try {
             const js = await fs.get("appSettings", "jandi"); const url = js && js.webhookUrl;
             if (url) {
@@ -323,7 +343,7 @@ Deno.serve(async (req) => {
         if (certSent) await db.from("partners").update({ biz_cert_sent_at: now }).eq("id", partner.id);
         grp.forEach((g) => { g.biz_push = "sent"; g.biz_request_id = reqId; g.biz_request_no = requestNumber; g.biz_request_status = "요청"; });
         sum.pushed++;
-        log("push", "create-request", `${requestNumber} ${KIND_LBL[requestKind]} ${Number(reqDoc.totalAmount).toLocaleString()}원 → ${partner.name}${certSent ? " · 사업자등록증 첨부" : ""}`, { ref: reqId, site: apt.name });
+        log("push", "create-request", `${requestNumber} ${KIND_LBL[requestKind]} ${Number(reqDoc.totalAmount).toLocaleString()}원 → ${partner.name}${certSent ? " · 사업자등록증 첨부" : ""}${attachments.filter((a) => a.category === "contract").length ? " · 계약서 " + attachments.filter((a) => a.category === "contract").length + "건 첨부" : ""}`, { ref: reqId, site: apt.name });
       } catch (e) { await fail("전송 실패: " + ((e as Error).message || String(e))); }
     }
 

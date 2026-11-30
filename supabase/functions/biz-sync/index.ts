@@ -15,6 +15,7 @@
 //         BIZ_PILOT_PREFIX = (선택) 요청 제목 앞에 붙는 표시. 기본 없음(정식 운영). 시범 표시가 필요하면 "[시범] "
 //         BIZ_ATTACH_CONTRACT = (선택) "0" 이면 계약서 첨부 안 함. 기본은 계약 건의 첫 요청에 콘솔의 계약서 파일을 첨부
 //         BIZ_DRY_RUN      = (선택) "1" 이면 그쪽에 아무것도 쓰지 않고 로그만 남김 (첫 점검용)
+//         BIZ_JANDI_URL    = (선택) 경영지원팀이 알려 준 세금계산서 알림 잔디 웹훅 주소. 비우면 그쪽 설정(appSettings/jandi)의 주소를 씀
 //         BIZ_JANDI        = (선택) "0" 이면 잔디 알림 끔. 기본은 요청 생성 때 그쪽 잔디 토픽(그쪽 설정의 웹훅)으로 같은 형식의 알림 전송 (경영지원팀 요청)
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -330,7 +331,9 @@ Deno.serve(async (req) => {
         // 웹훅 주소는 그쪽 Firestore appSettings/jandi.webhookUrl(그쪽 설정 화면에서 관리) 을 그대로 읽어 따로 받을 필요가 없음.
         if ((Deno.env.get("BIZ_JANDI") || "1") !== "0") {
           try {
-            const js = await fs.get("appSettings", "jandi"); const url = js && js.webhookUrl;
+            // 웹훅 주소: Secret BIZ_JANDI_URL(경영지원팀이 따로 준 주소)이 있으면 그것, 없으면 그쪽 설정(appSettings/jandi)의 주소
+            let url: Json = Deno.env.get("BIZ_JANDI_URL") || "";
+            if (!url) { const js = await fs.get("appSettings", "jandi"); url = js && js.webhookUrl; }
             if (url) {
               const projPhase = [reqDoc.projectName, KIND_LBL[requestKind]].filter(Boolean).join(" · "); const won = (n: Json) => Number(n || 0).toLocaleString("ko-KR") + "원";
               const payload = { body: `📝 세금계산서 발행 요청 · ${projPhase}`, connectColor: "#2563EB", connectInfo: [{ title: "상세 내용", description: `요청번호: ${requestNumber}\n요청자: ${reqDoc.requesterName}\n거래처: ${partner.name}\n프로젝트/단계: ${projPhase}\n공급가액: ${won(reqDoc.amount)}\n합계금액: ${won(reqDoc.totalAmount)}\n사유: ${reqDoc.reason}` }] };

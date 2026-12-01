@@ -3902,7 +3902,7 @@ function gamriFormHtml(r,ov,assets){
   for(var _pg=0;_pg<photos.length;_pg+=PER_PAGE){ var _rows='';
     for(var _pi=_pg;_pi<Math.min(_pg+PER_PAGE,photos.length);_pi+=2){ _rows+='<tr>'+_pcell(photos[_pi])+_pcell(_pi+1<_pg+PER_PAGE?photos[_pi+1]:null)+'</tr>'; }
     photoPages.push(_rows); }
-  if(!photoPages.length) photoPages=['<tr><td class="pcell" colspan="2" style="color:#888;padding:20px;text-align:center">현장 사진 없음</td></tr>'];
+  // 선택한 사진이 없으면 사진대지 쪽 자체를 만들지 않음(빈 쪽 없음)
   var photoSheets=photoPages.map(function(rows,i){
     return '<div class="paper"><div class="sheet-h">현장 점검 사진대지'+(photoPages.length>1?' ('+(i+1)+'/'+photoPages.length+')':'')+'</div><table class="pgrid">'+rows+'</table></div>'; }).join('');
   return (
@@ -3937,8 +3937,15 @@ function gamriFormHtml(r,ov,assets){
    첫 장에 'after'를 걸면 긴 특기사항이 다음 장으로 밀려도 반영이 안 돼 사진대지가 장 중간에서 시작했음.
    사진대지 한 장 = 위 6px + 제목 + 5행(사진 칸 180px) ≈ 1000px ≤ 267mm(1009px) */
 const GAMRI_PDF_MARGIN=[15,15,15,15];
+/* 오른쪽 선 잘림(2026-12 운영 피드백): html2pdf는 캡처 상자(.html2pdf__container)를 화면 가운데(margin:auto)에 두는데,
+   윈도우 크롬처럼 세로 스크롤바(약 15~17px)가 보이면 html2canvas가 복제한 화면과 원래 화면의 가운데 위치가
+   스크롤바 절반만큼 어긋나 내용이 오른쪽으로 밀리고 오른쪽 테두리가 캡처 밖으로 잘림.
+   → 캡처 상자를 왼쪽 끝에 고정(스크롤바와 무관) + 내용을 좌우 2px 안쪽으로(테두리가 캡처 경계에 걸리지 않게) */
+(function(){ if(document.getElementById('gamriPdfFix'))return; var st=document.createElement('style'); st.id='gamriPdfFix';
+  st.textContent='.html2pdf__container{left:0!important;right:auto!important;margin:0!important}';
+  document.head.appendChild(st); })();
 const GAMRI_CSS=
-'.gp-doc{width:180mm;background:#fff;font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#111}'+
+'.gp-doc{box-sizing:border-box;width:180mm;padding:0 2px;background:#fff;font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#111}'+
 '.gp-doc .paper{box-sizing:border-box;width:100%;background:#fff;padding:6px 0 0;font-size:11px;line-height:1.45}.gp-doc .paper+.paper{break-before:page;page-break-before:always}'+
 '.gp-doc .formtop{font-size:10px}.gp-doc .title{text-align:center;font-size:24px;font-weight:700;letter-spacing:.4em;margin:12px 0 14px;padding-left:.4em}'+
 '.gp-doc table{width:100%;border-collapse:collapse}'+
@@ -3974,12 +3981,14 @@ function gamriCoverSet(r,useOpen){
   return (useOpen&&rvOpenFor(r))?RV_COVER:(Array.isArray(r.cover_photos)?r.cover_photos:[]);
 }
 function gamriAllPhotos(r){ return (Array.isArray(r.photos)?r.photos:[]).map(function(x){ return (x&&typeof x==='object')?(x.url||x.src||''):x; }).filter(Boolean); }
-// mode 'all'  = 관리자 콘솔 PDF 버튼: 대표 맨 앞 + 나머지 첨부 사진 전부
-// mode 'cover'= 입주민 공개용 PDF(genGamriPdfBlob/ensureReportPdf): 이전처럼 '저장된 대표'만 (없으면 사진 없음)
+// 사진대지 = 감리일지 보기 창에서 '선택한(대표로 고른) 사진'만, 고른 순서대로 (2026-12 운영 피드백: 첨부 전부 X)
+// mode 'all'  = 관리자 콘솔 PDF 버튼: 창이 열려 있으면 저장 전 선택값, 아니면 저장된 선택
+// mode 'cover'= 입주민 공개용 PDF(genGamriPdfBlob/ensureReportPdf): 저장된 선택만
+// 선택이 없으면 [] → 사진대지 쪽을 만들지 않음(감리일지 첫 장만)
 function gamriPhotoOrder(r,mode){
-  const all=gamriAllPhotos(r);
-  const cover=gamriCoverSet(r,mode==='all').filter(function(u){ return all.indexOf(u)>=0; });
-  return mode==='all'?cover.concat(all.filter(function(u){ return cover.indexOf(u)<0; })):cover;
+  const all=gamriAllPhotos(r), out=[];
+  gamriCoverSet(r,mode==='all').forEach(function(u){ if(all.indexOf(u)>=0&&out.indexOf(u)<0) out.push(u); });
+  return out;
 }
 function _gBlobToDataUrl(blob,max){
   return new Promise(function(res){
@@ -4149,7 +4158,7 @@ function rvCoverThumbs(photos){
     var on=RV_COVER.indexOf(u)>=0;
     return '<div onclick="rvToggleCover('+i+')" title="클릭: 대표 선택/해제" style="position:relative;width:78px;height:78px;border-radius:8px;overflow:hidden;cursor:pointer;border:2px solid '+(on?'#2F6BF6':'var(--line)')+';'+(on?'box-shadow:0 0 0 2px rgba(47,107,246,.35)':'')+'">'
       +'<img src="'+esc(u)+'" style="width:100%;height:100%;object-fit:cover;display:block;'+(on?'':'opacity:.8')+'">'
-      +(on?'<span style="position:absolute;left:3px;top:3px;background:#2F6BF6;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px">대표</span>':'')
+      +(on?'<span style="position:absolute;left:3px;top:3px;background:#2F6BF6;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px">대표 '+(RV_COVER.indexOf(u)+1)+'</span>':'')
       +'<a href="'+esc(u)+'" target="_blank" onclick="event.stopPropagation()" title="원본 보기" style="position:absolute;right:2px;bottom:2px;background:rgba(0,0,0,.55);color:#fff;font-size:11px;width:18px;height:18px;line-height:18px;text-align:center;border-radius:5px;text-decoration:none">↗</a>'
     +'</div>';
   }).join('');
@@ -4168,7 +4177,7 @@ async function rvSaveCover(btn){
   if(btn){btn.disabled=false;btn.textContent=_t;}
   if(error){alert('저장 실패: '+error.message+'\n\n(reports에 cover_photos 컬럼이 없으면 SQL을 먼저 실행하세요)');return;}
   const r=REPORTS.find(x=>x.id===RV_ID); if(r)r.cover_photos=RV_COVER.slice();
-  if(window.toast)toast('대표 사진 '+RV_COVER.length+'장을 저장했어요 · PDF 사진대지 맨 앞에 들어갑니다');
+  if(window.toast)toast('사진 '+RV_COVER.length+'장을 저장했어요 · PDF 사진대지에 고른 순서대로 이 사진만 들어갑니다');
 }
 window.rvSaveCover=rvSaveCover;
 function openReportView(id){
@@ -4178,7 +4187,7 @@ function openReportView(id){
   const pdfHtml = r.pdf_url?`<div class="fld"><a href="${esc(r.pdf_url)}" target="_blank" class="b line">📄 입주민 공개용 PDF 보기${r.pdf_name?' ('+esc(r.pdf_name)+')':''}</a></div>`:'';
   const cov=Array.isArray(r.cover_photos)?r.cover_photos.filter(u=>photos.includes(u)):[];
   RV_ID=r.id; RV_PHOTOS=photos.slice(); RV_COVER=cov.slice();
-  const phHtml = photos.length?`<div class="fld"><label style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>현장 사진 ${photos.length}장 · <b style="color:#2F6BF6">대표 <span id="rv-covcount">${cov.length}</span>장</b> <span style="font-weight:600;color:var(--mut);font-size:11px">(사진을 눌러 대표 선택 · PDF 사진대지에 대표가 맨 앞, 나머지 사진도 함께 들어가요)</span></span><span style="display:flex;gap:6px"><button class="b blue sm" onclick="rvSaveCover(this)">대표 저장</button><button class="b line sm" onclick="downloadReportPhotos('${r.id}',this)">전체 다운로드</button></span></label><div id="rv-grid" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px">${rvCoverThumbs(RV_PHOTOS)}</div></div>`:'';
+  const phHtml = photos.length?`<div class="fld"><label style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span>현장 사진 ${photos.length}장 · <b style="color:#2F6BF6">대표 <span id="rv-covcount">${cov.length}</span>장</b> <span style="font-weight:600;color:var(--mut);font-size:11px">(사진을 눌러 선택 · PDF 사진대지에는 선택한 사진만 고른 순서대로 들어가요, 선택이 없으면 사진대지 없음)</span></span><span style="display:flex;gap:6px"><button class="b blue sm" onclick="rvSaveCover(this)">대표 저장</button><button class="b line sm" onclick="downloadReportPhotos('${r.id}',this)">전체 다운로드</button></span></label><div id="rv-grid" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px">${rvCoverThumbs(RV_PHOTOS)}</div></div>`:'';
   openModal(mHead('📄 감리일지 보기')+`
     <div style="font-size:14px;font-weight:800;margin-bottom:4px">${repRoundBadge(r)} ${esc(r.title)||'감리일지'}</div>
     <div style="font-size:12px;color:var(--mut);margin-bottom:12px">${meta.map(esc).join(' · ')}</div>

@@ -3865,9 +3865,13 @@ function _gTeukgi(lines){ if(!lines||!lines.length)return ''; var out='',sec='',
     }
     else { if(skip)return; if(!open){ sec+='<ul>'; open=true; } sec+='<li class="dot">'+_gEsc(t.replace(/^[-–—]\s*/,''))+'</li>'; }
   }); flushSec(); return out; }
+/* 공사감리자 = 감리용역 책임자(조현식 대표) 고정 (2026-12 운영 피드백)
+   감리일지 원문의 '공사감리자:' 값은 감리원 앱에서 단지 담당 감리원 이름으로 자동 채워지거나 손으로 바뀔 수 있어
+   PDF에서는 원문 값을 쓰지 않음. '조 현 식' 글자 간격은 .t-info .big 의 letter-spacing으로 표시 */
+const GAMRI_BOSS='조현식';
 function gamriFormHtml(r,ov,assets){
   const P=gamriParse(r),m=P.meta,s=P.sec;
-  // 사진대지: 콘솔 PDF 버튼 = 대표 맨 앞 + 나머지 전부 / 입주민 공개용 = 저장된 대표만 (2026-11-20 수정)
+  // 사진대지: 선택한 사진만 고른 순서대로 (콘솔 = 창의 저장 전 선택 우선 / 입주민 공개용 = 저장된 선택), 2026-12 수정
   // assets.photos = 미리 받아 데이터 URL로 바꾼 사진 → html2canvas가 다른 출처 이미지를 못 그리는 문제 없음
   const photos=(assets&&assets.photos)?assets.photos:gamriPhotoOrder(r,'cover').map(function(u){ return {url:u,src:u,cover:true}; });
   // 도장은 감리원 '(서명 또는 인)' 자리에만 = 아파트스퀘어 회사 도장(GAMRI_SEAL), 항상 찍음 (공사감리자 칸에는 찍지 않음, 2026-11-20 대표 지시)
@@ -3912,7 +3916,7 @@ function gamriFormHtml(r,ov,assets){
     '<div class="title">공사감리일지</div>'+
     '<table class="t-info">'+
       '<tr><td class="lb">일련번호</td><td colspan="3" class="serial"></td></tr>'+
-      '<tr><td class="lb">공사감리자</td><td class="big stampcell">'+_gEsc(m.boss)+'</td><td class="lb">감리원</td><td class="sign">'+_gEsc(m.insp)+' (서명 또는 <span class="inmark">인'+(stamp?'<img class="istamp" src="'+stamp+'" alt="아파트스퀘어 도장">':'')+'</span>)</td></tr>'+
+      '<tr><td class="lb">공사감리자</td><td class="big stampcell">'+_gEsc(GAMRI_BOSS)+'</td><td class="lb">감리원</td><td class="sign">'+_gEsc(m.insp)+' (서명 또는 <span class="inmark">인'+(stamp?'<img class="istamp" src="'+stamp+'" alt="아파트스퀘어 도장">':'')+'</span>)</td></tr>'+
       '<tr><td class="lb">현장명</td><td>'+_gEsc(m.site)+'</td><td class="lb">시공사</td><td>'+_gEsc(m.builder)+'</td></tr>'+
       '<tr><td class="lb">공사명</td><td>'+_gEsc(m.gongsa)+'</td><td class="lb">점검위치</td><td>'+_gEsc(m.dongs)+'</td></tr>'+
       '<tr><td class="lb">감리일자</td><td colspan="3">'+_gEsc(m.date)+(m.weather?'&nbsp;&nbsp;&nbsp;날씨 : '+_gEsc(m.weather):'')+(m.round?'&nbsp;&nbsp;&nbsp;('+_gEsc(m.round)+')':'')+'</td></tr>'+

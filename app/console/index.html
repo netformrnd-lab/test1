@@ -3801,14 +3801,15 @@ function gamriBossNames(r){
 }
 const _GBOSS_RE=/((?:공사\s*)?감\s*리\s*자)(\s*\(\s*|\s*[:：]\s*|\s+)([가-힣]{2,4})/g;
 function gamriFixBoss(text,names){
-  // '담당 감리자'/'담당감리자' 명칭 → '공사감리자' (2026-12 운영 피드백). '담당 감리원'은 그대로
-  var t=String(text==null?'':text).replace(/담당\s*감\s*리\s*자/g,'공사감리자');
-  return t.replace(_GBOSS_RE,function(all,label,sep,cand,off,str){
+  // '담당 감리자'/'담당감리자'는 명칭만 '공사감리자'로 바꾸고 뒤의 이름은 적힌 그대로 (2026-12 운영 피드백). '담당 감리원'은 그대로
+  var t=String(text==null?'':text).replace(_GBOSS_RE,function(all,label,sep,cand,off,str){
+    if(/담당\s*$/.test(str.slice(0,off))) return all;   // 담당 감리자 + 이름 → 이름 유지
     for(var L=Math.min(4,cand.length);L>=2;L--){ if(names&&names[cand.slice(0,L)]) return label+sep+GAMRI_BOSS+cand.slice(L); }
     var next=str.charAt(off+all.length);
     if(/[:：(]/.test(sep)&&!/[가-힣]/.test(next)) return label+sep+GAMRI_BOSS;
     return all;
   });
+  return t.replace(/담당\s*감\s*리\s*자/g,'공사감리자');
 }
 function gamriParse(r){
   const c=String(r.content||''); const _bn=gamriBossNames(r);

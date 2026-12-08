@@ -49,8 +49,8 @@ input,select{font-family:inherit}
 .nav a .cnt.red{background:var(--red);color:#fff}
 .me{padding:12px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px}
 .me .av{width:30px;height:30px;border-radius:50%;background:var(--blue);color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center}
-.me .nm{font-size:12.5px;font-weight:800;color:var(--ink)}
-.me .rl{font-size:10.5px;color:var(--mut)}
+.me .nm{font-size:12.5px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me .rl{font-size:10.5px;color:var(--mut);white-space:nowrap}
 .me .out{margin-left:auto;font-size:11px;font-weight:800;color:var(--mut2);background:#fff;border:1px solid var(--line);border-radius:7px;padding:6px 9px}
 main{flex:1;min-width:0;padding:22px 28px 70px;max-width:1680px;margin:0 auto}
 .head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:18px;gap:12px;flex-wrap:wrap}
@@ -466,7 +466,7 @@ tbody tr:hover{background:#f8fafc}
       <a data-s="docs" onclick="go('docs')">자료실</a>
       <a data-s="trash" onclick="go('trash')">휴지통<span class="cnt" id="c-trash">0</span></a>
     </nav>
-    <div class="me"><div class="av" id="me-av">관</div><div><div class="nm" id="me-nm">관리자</div><div class="rl">관리자</div></div><button class="out" onclick="doLogout()">로그아웃</button></div>
+    <div class="me"><div class="av" id="me-av" style="flex-shrink:0">관</div><div style="min-width:0"><div class="nm" id="me-nm">관리자</div><div class="rl">관리자</div></div><span style="margin-left:auto;display:flex;gap:4px;flex-shrink:0"><button class="out" style="margin-left:0;padding:6px 7px" onclick="changeAdminPw()" title="비밀번호 변경">비번</button><button class="out" style="margin-left:0;padding:6px 7px" onclick="doLogout()">로그아웃</button></span></div>
   </aside>
 
   <main>
@@ -813,6 +813,16 @@ async function doLogin(){
   gate();
 }
 async function doLogout(){await sb.auth.signOut();location.reload();}
+// 비밀번호 변경 (로그인 상태) — 관리자 대시보드와 같은 방식
+async function changeAdminPw(){
+  const pw=prompt('새 비밀번호를 입력하세요 (6자 이상)'); if(pw===null) return;
+  if(pw.length<6){ alert('비밀번호는 6자 이상이어야 해요'); return; }
+  const pw2=prompt('확인 — 새 비밀번호를 한 번 더 입력하세요'); if(pw2===null) return;
+  if(pw!==pw2){ alert('두 비밀번호가 서로 달라요'); return; }
+  const {error}=await sb.auth.updateUser({password:pw});
+  if(error){ alert('변경 실패: '+error.message); return; }
+  alert('비밀번호가 변경됐어요.');
+}
 async function gate(){
   const {data:{user}}=await sb.auth.getUser();
   if(!user){$('login').style.display='flex';$('app').style.display='none';return;}

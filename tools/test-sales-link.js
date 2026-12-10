@@ -31,5 +31,10 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   // 삭제한 딜은 시트 동기화 때 재생성 안 함: 휴지통에 같은 서명이 있으면 insert 건너뜀
   const r3=await pg.evaluate(async()=>{ window.__trash=[{data:{name:'부천 중동 대림아파트',contact:'홍길동 010-1111-2222'}}]; const sigs=await gsTrashedSigs(); return {has:sigs.has(gsSig({name:'부천 중동 대림아파트',contact:'홍길동 010-1111-2222'})),n:sigs.size} })
   ok(r3.has&&r3.n===1,'휴지통의 딜 서명을 읽어 동기화 제외 목록으로 사용')
+  // 시트 동기화: 연락처 표기가 달라져도 같은 이름 딜이 하나면 새로 만들지 않음 (성사된 딜 포함)
+  const r4=await pg.evaluate(async()=>{ window.__calls.length=0; const csv='현장명,고객성함,연락처,진행상태\n조흥아파트,김소장,010-9999-0000,미팅\n'; SALES.push({id:'L8',name:'조흥아파트',contact:'김소장(관리소장) 010-9999-0000',stage:'won',apartment_id:'a13',owner:'구글시트'});
+    const origFetch=window.fetch, origLoad=window.loadAll; window.fetch=async()=>({ok:true,text:async()=>csv}); window.loadAll=async()=>{}; localStorage.setItem('aptsq_gsheet_url','https://docs.google.com/spreadsheets/d/x/pub?output=csv'); try{ await syncGSheet(false); }finally{ window.fetch=origFetch; window.loadAll=origLoad; }
+    return {ins:window.__calls.filter(c=>c.table==='sales_leads'&&c.op==='insert').length,n:SALES.filter(s=>/조흥/.test(s.name)).length,stage:SALES.find(s=>s.id==='L8').stage} })
+  ok(r4.ins===0&&r4.n===1&&r4.stage==='won','시트 연락처 표기가 달라도 같은 이름 딜(성사됨)이 있으면 중복 생성 없음 · 성사 유지')
   console.log('alerts:',await pg.evaluate(()=>window.__alerts||[])); console.log('errors:',errs.filter(e=>!/reading 'user'|getUser/.test(e))); console.log(fails?'FAIL '+fails:'ALL PASS'); await b.close(); process.exit(fails?1:0)
 })()

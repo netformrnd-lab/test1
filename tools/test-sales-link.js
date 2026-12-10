@@ -31,6 +31,12 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   // 삭제한 딜은 시트 동기화 때 재생성 안 함: 휴지통에 같은 서명이 있으면 insert 건너뜀
   const r3=await pg.evaluate(async()=>{ window.__trash=[{data:{name:'부천 중동 대림아파트',contact:'홍길동 010-1111-2222'}}]; const sigs=await gsTrashedSigs(); return {has:sigs.has(gsSig({name:'부천 중동 대림아파트',contact:'홍길동 010-1111-2222'})),n:sigs.size} })
   ok(r3.has&&r3.n===1,'휴지통의 딜 서명을 읽어 동기화 제외 목록으로 사용')
+  // 시트 표기 그대로의 이름들(확인표 7곳) → 자동/배지 판정
+  const r5=await pg.evaluate(()=>{ APTS.push({id:'x1',name:'여주 하리현대아파트'},{id:'x2',name:'인천 옥련현대4차아파트'},{id:'x3',name:'우암센스뷰아파트'}); const names=['여주하리현대아파트','장미마을삼성래미안2차아파트','옥련현대4차아파트','광주 태전1차e편한세상아파트','신봉마을동부센트레빌5단지','청담삼성1차아파트','우암센스뷰아파트','창원 중리동신2차아파트']; return names.map(n=>{ const m=leadAptMatch({name:n}); return n+'→'+(m.exact?'자동:'+m.exact.name:(m.partial.length?'배지:'+m.partial.map(a=>a.name).join('|'):'없음')) }) })
+  console.log('  매칭:',r5.join(' / '))
+  ok(/여주하리현대아파트→자동/.test(r5[0])&&/옥련현대4차아파트→자동:인천 옥련현대4차아파트/.test(r5[2])&&/청담삼성1차아파트→자동/.test(r5[5])&&/우암센스뷰아파트→자동/.test(r5[6]),'표기만 다른 이름(공백·지역 접두어)은 자동 성사 대상')
+  ok(/장미마을삼성래미안2차아파트→배지:.*장미마을 래미안2차/.test(r5[1])&&/태전1차e편한세상아파트→자동:태전1차이편한세상/.test(r5[3])&&/신봉마을동부센트레빌5단지→배지:.*신봉동부센트레빌5단지/.test(r5[4]),'이름이 다르게 적힌 현장은 유사도로 배지 후보 제시 · 브랜드 표기(e편한세상)는 자동')
+  ok(/창원 중리동신2차아파트→없음/.test(r5[7]),'등록 안 된 현장(1차만 있고 2차 딜)은 자동 처리 없음')
   // 시트 동기화: 연락처 표기가 달라져도 같은 이름 딜이 하나면 새로 만들지 않음 (성사된 딜 포함)
   const r4=await pg.evaluate(async()=>{ window.__calls.length=0; const csv='현장명,고객성함,연락처,진행상태\n조흥아파트,김소장,010-9999-0000,미팅\n'; SALES.push({id:'L8',name:'조흥아파트',contact:'김소장(관리소장) 010-9999-0000',stage:'won',apartment_id:'a13',owner:'구글시트'});
     const origFetch=window.fetch, origLoad=window.loadAll; window.fetch=async()=>({ok:true,text:async()=>csv}); window.loadAll=async()=>{}; localStorage.setItem('aptsq_gsheet_url','https://docs.google.com/spreadsheets/d/x/pub?output=csv'); try{ await syncGSheet(false); }finally{ window.fetch=origFetch; window.loadAll=origLoad; }

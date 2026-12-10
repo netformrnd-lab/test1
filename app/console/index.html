@@ -5679,10 +5679,17 @@ async function ensureAptForWon(s){
 }
 // 성사(won)인데 아직 단지관리로 안 넘어간 딜들을 한 번에 단지로 편입
 // ── 영업탭 정리: 이미 공사관리에 등록된 현장과 이름이 같은 딜은 자동으로 '성사'로 옮기고 그 현장에 연결 (보드에서 내려감) ──
-function leadNorm(n){ return spCleanName(n).replace(/\s|아파트|APT|apt|·|-|_|\(|\)/g,'').toLowerCase(); }
-function leadAptMatch(s){ const n=leadNorm(s.name); if(!n)return {exact:null,partial:[]}; const exact=APTS.filter(a=>leadNorm(a.name)===n); if(exact.length===1)return {exact:exact[0],partial:[]}; if(exact.length>1)return {exact:null,partial:exact};
+function leadNorm(n){ return spCleanName(n).replace(/\s|아파트|APT|apt|·|-|_|\(|\)/g,'').toLowerCase().replace(/e편한세상/g,'이편한세상').replace(/skview|에스케이뷰/g,'sk뷰').replace(/ipark/g,'아이파크').replace(/thesharp/g,'더샵').replace(/e-?pyeonhansesang/g,'이편한세상'); }
+function leadBigrams(x){ const o=new Set(); for(let i=0;i<x.length-1;i++)o.add(x.slice(i,i+2)); return o; }
+function leadDice(a,b){ if(a.length<2||b.length<2)return 0; const A=leadBigrams(a),B=leadBigrams(b); let c=0; A.forEach(g=>{ if(B.has(g))c++; }); return 2*c/(A.size+B.size); }
+// 딜 ↔ 등록된 현장 매칭. exact: 자동 성사 대상(정규화 이름이 같거나, 한쪽이 지역 접두어(3자 이하)만 더 붙은 경우가 유일할 때) · partial: 배지로 안내(글자 2자 묶음 유사도 0.55 이상)
+function leadAptMatch(s){ const n=leadNorm(s.name); if(!n)return {exact:null,partial:[]};
+  const exact=APTS.filter(a=>leadNorm(a.name)===n); if(exact.length===1)return {exact:exact[0],partial:[]}; if(exact.length>1)return {exact:null,partial:exact};
+  const pre=APTS.filter(a=>{ const m=leadNorm(a.name); if(!m||m===n)return false; const L=m.length>n.length?m:n, S=m.length>n.length?n:m; return S.length>=4&&L.endsWith(S)&&L.length-S.length<=3; });
+  if(pre.length===1)return {exact:pre[0],partial:[]};
   const loose=x=>leadNorm(x).replace(/\d+(차|단지|동|블럭|블록)/g,''); const ln=loose(s.name);
-  const partial=ln.length>=4?APTS.filter(a=>{ const m=loose(a.name); return m&&m.length>=4&&(m.includes(ln)||ln.includes(m)); }):[]; return {exact:null,partial}; }
+  const partial=ln.length>=4?APTS.map(a=>({a,sc:leadDice(ln,loose(a.name))})).filter(x=>x.sc>=0.55).sort((x,y)=>y.sc-x.sc).slice(0,3).map(x=>x.a):[];
+  return {exact:null,partial}; }
 async function autoLinkLeadsToApts(logFn){
   if(!PHASEB_OK.sales)return 0; let n=0;
   for(const s of SALES){ if(!['inquiry','meeting','quote','contract'].includes(s.stage))continue; const {exact}=leadAptMatch(s); if(!exact)continue;

@@ -5313,7 +5313,9 @@ async function syncGSheet(manual){
       construction_type:gv(iCtype)||null, region:gv(iRegion)||null,
       memo:memo?memo.slice(0,2000):null, stage, next_action:'첫 연락', owner };
     const iso=kdate(gv(iTime)); if(iso) lead.created_at=iso;
-    const ex=sigToLead[gsSig(lead)];
+    // 같은 이름+연락처 → 같은 딜. 연락처 표기가 바뀌어도(시트 수정 등) 이름이 같은 딜이 하나뿐이면 같은 딜로 봄(중복 카드 방지)
+    let ex=sigToLead[gsSig(lead)];
+    if(!ex){ const ln=leadNorm(lead.name); const sameName=ln?SALES.filter(l=>leadNorm(l.name)===ln):[]; if(sameName.length===1)ex=sameName[0]; }
     if(ex){ // 이미 있는 딜 — 내용(코멘트·연락처 등)은 시트 기준으로 갱신. 단계는 시트가 '앞으로'만 올림(콘솔에서 옮긴 단계를 뒤로 되돌리지 않음)
       const patch={};
       if(iStage>=0 && ex.stage!==stage && gsStageRank(stage)>gsStageRank(ex.stage)){ patch.stage=stage; patch.stage_changed_at=new Date().toISOString(); }

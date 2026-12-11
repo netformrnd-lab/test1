@@ -20,7 +20,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
-  applyRequestToItems, buildContractDoc, buildRequestDoc, bytesToBase64, chunkString, depositIdsOf, docToObj,
+  applyRequestToItems, buildContractDoc, buildRequestDoc, bytesToBase64, chunkString, depositIdsOf, docToObj, grossOf, supplyOf,
   itemAmounts, KIND_LBL, KIND_OF_PHASE, matchContracts, nextRequestNumber, objToFields, PHASE_OF_KIND, phasePatch,
   type OurItem, type PushInput, type TheirDeposit, type TheirRequest,
 } from "./lib.ts";
@@ -182,7 +182,7 @@ Deno.serve(async (req) => {
           if (ex.length === 1) { t = ex[0]; how = "name"; } else if (ex.length > 1) how = "multi";
           else { const part = theirContracts.filter((x) => { const m = normName(x.complexName || x.ctComplexName || ""); return m && (m.includes(n) || n.includes(m)); }); if (part.length === 1) { t = part[0]; how = "partial"; } else if (part.length > 1) how = "multi"; }
         }
-        const ours = (allI || []).filter((i: Json) => i.site_contract_id === c.id).map((i: Json) => ({ kind: i.kind, amount: i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(c.contract_amount, ratioOf2(c))[i.kind] || 0), request_at: i.request_at, invoice_at: i.invoice_at, invoice_amount: i.invoice_amount, paid_amount: i.paid_amount, paid_at: i.paid_at, status: i.status, biz_request_no: i.biz_request_no }));
+        const ours = (allI || []).filter((i: Json) => i.site_contract_id === c.id).map((i: Json) => ({ kind: i.kind, amount: i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(grossOf(c.contract_amount, c.vat_mode), ratioOf2(c))[i.kind] || 0), request_at: i.request_at, invoice_at: i.invoice_at, invoice_amount: i.invoice_amount, paid_amount: i.paid_amount, paid_at: i.paid_at, status: i.status, biz_request_no: i.biz_request_no }));
         const theirs: Json[] = [];
         if (t) {
           used.add(t.id);
@@ -193,7 +193,7 @@ Deno.serve(async (req) => {
             theirs.push({ phase: ph, kinds: KIND_OF_PHASE[r && r.linkedContractPhase === "downAndFinal" ? "downAndFinal" : ph], amount: Math.round(Number(pdata.amount) || 0), requestNo: r ? r.requestNumber || null : null, status: r ? r.status || null : null, issueDate: r && r.issueDate ? String(r.issueDate).slice(0, 10) : null, total: r ? Math.round(Number(r.totalAmount) || 0) : null, depSum: deps.reduce((s2, d) => s2 + (Math.round(Number(d.amount) || 0)), 0), depDate: deps.map((d) => String(d.depositDate || "").slice(0, 10)).filter(Boolean).sort().pop() || null });
           }
         }
-        rows.push({ site: name, contract_id: c.id, seq: c.seq, stage: c.stage, contract_amount: c.contract_amount, biz_sync: !!c.biz_sync, linked: !!c.biz_contract_id, match: how,
+        rows.push({ site: name, contract_id: c.id, seq: c.seq, stage: c.stage, contract_amount: grossOf(c.contract_amount, c.vat_mode), vat_mode: c.vat_mode || null, biz_sync: !!c.biz_sync, linked: !!c.biz_contract_id, match: how,
           their: t ? { id: t.id, complex: t.complexName || t.ctComplexName || "", name: t.contractName || "", client: t.clientName || "", total: Math.round(Number(t.totalAmount) || 0), status: t.status || "" } : null, ours, theirs });
       }
       const unmatched = theirContracts.filter((x) => !used.has(x.id)).map((x) => ({ id: x.id, complex: x.complexName || x.ctComplexName || "", name: x.contractName || "", client: x.clientName || "", total: Math.round(Number(x.totalAmount) || 0), status: x.status || "" }));
@@ -216,7 +216,9 @@ Deno.serve(async (req) => {
     const items: Json[] = itemsRaw || [];
     const csOf = (cid: string) => contracts.find((c) => c.id === cid);
     const ratioOf = (c: Json) => { const r = c.pay_ratio || {}; const d = Number(r.down), m = Number(r.mid) || 0; return d >= 0 && d <= 100 && !isNaN(d) ? { down: d, mid: m, final: Math.max(0, 100 - d - m) } : { down: 50, mid: 0, final: 50 }; };
-    const amountOf = (c: Json, i: Json) => i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(c.contract_amount, ratioOf(c))[i.kind] || 0);
+    // 항목 금액은 항상 VAT 포함(합계) 기준. 계약서가 공급가 기준(vat_mode='excl')이면 ×1.1 한 뒤 비율로 나눔
+    const amountOf = (c: Json, i: Json) => i.amount_override != null ? Math.round(Number(i.amount_override) || 0) : (itemAmounts(grossOf(c.contract_amount, c.vat_mode), ratioOf(c))[i.kind] || 0);
+    const supplyItemOf = (c: Json, i: Json) => i.amount_override != null ? supplyOf(Number(i.amount_override) || 0, "incl") : (itemAmounts(c.vat_mode === "excl" ? c.contract_amount : supplyOf(c.contract_amount, "incl"), ratioOf(c))[i.kind] || 0);
 
     // ② 자동 연결 (단지명 정확히 하나만 일치)
     const unlinked = contracts.filter((c) => c.biz_sync && !c.biz_contract_id).map((c) => ({ id: c.id, aptName: aptOf(c.apartment_id).name }));
@@ -267,8 +269,8 @@ Deno.serve(async (req) => {
           log("push", "attach-existing", `그쪽에 이미 ${KIND_LBL[requestKind]} 요청이 있어 새로 만들지 않고 연결함`, { ref: String(already), site: apt.name });
           continue;
         }
-        const amounts = itemAmounts(c.contract_amount, ratioOf(c));
-        const pItems = grp.map((i) => ({ id: i.id, kind: i.kind, amount: amountOf(c, i), request_memo: i.request_memo, request_by: i.request_by, request_at: i.request_at }));
+        const amounts = itemAmounts(grossOf(c.contract_amount, c.vat_mode), ratioOf(c));   // 그쪽 계약 phase 금액은 VAT 포함
+        const pItems = grp.map((i) => ({ id: i.id, kind: i.kind, amount: amountOf(c, i), supply: supplyItemOf(c, i), request_memo: i.request_memo, request_by: i.request_by, request_at: i.request_at }));
         if (pItems.reduce((s, i) => s + i.amount, 0) <= 0) { await fail("청구 금액이 0원 (계약금액·지급 비율 확인)"); continue; }
         if (requestNumbers === null) requestNumbers = (await fs.list("taxInvoiceRequests", ["requestNumber"])).map((r) => r.requestNumber).filter(Boolean);
         const requestNumber = nextRequestNumber(requestNumbers!); requestNumbers!.push(requestNumber);
@@ -306,7 +308,7 @@ Deno.serve(async (req) => {
           }
           if (!mine.length) log("push", "attach", "콘솔에 올라간 계약서 파일이 없어 첨부 없이 요청", { ok: false, ref: c.id, site: apt.name });
         }
-        const input: PushInput = { items: pItems, requestKind, contract: c, apt, partner, amounts, prefix: PREFIX, requestNumber, requesterName: REQUESTER, attachments, now };
+        const input: PushInput = { items: pItems, requestKind, vatMode: c.vat_mode || "incl", contract: { ...c, contract_amount: grossOf(c.contract_amount, c.vat_mode) }, apt, partner, amounts, prefix: PREFIX, requestNumber, requesterName: REQUESTER, attachments, now };
         const reqDoc = buildRequestDoc(input);
         if (DRY) { log("push", "create-request", `[DRY] ${requestNumber} ${KIND_LBL[requestKind]} ${reqDoc.totalAmount}원 → ${partner.name} (쓰지 않음)`, { ref: grp[0].id, site: apt.name }); continue; }
 

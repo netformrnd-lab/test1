@@ -109,8 +109,12 @@ export function nextRequestNumber(existing: string[], now = new Date()): string 
 }
 
 // ───────── 그쪽 문서 만들기 ─────────
+/** 계약 건의 금액 기준: 'excl' = 계약서 금액이 공급가(VAT 미포함) → 합계는 ×1.1 · 'incl' = 이미 VAT 포함 */
+export function grossOf(amount: number, vatMode?: string | null): number { const a = Math.round(Number(amount) || 0); return vatMode === "excl" ? Math.round(a * 1.1) : a; }
+export function supplyOf(amount: number, vatMode?: string | null): number { const a = Math.round(Number(amount) || 0); return vatMode === "excl" ? a : Math.round(a / 1.1); }
 export interface PushInput {
-  items: { id: string; kind: string; amount: number; request_memo?: string | null; request_by?: string | null; request_at?: string | null }[];
+  items: { id: string; kind: string; amount: number; supply?: number; request_memo?: string | null; request_by?: string | null; request_at?: string | null }[];
+  vatMode?: string | null;
   requestKind: string; // down / mid / final / downAndFinal
   contract: { id: string; title?: string | null; seq?: number | null; contract_date?: string | null; contract_amount?: number | null; biz_contract_id?: string | null };
   apt: { id: string; name: string; address?: string | null; region?: string | null };
@@ -124,7 +128,10 @@ export interface PushInput {
 }
 export function buildRequestDoc(p: PushInput): Record<string, Json> {
   const total = p.items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-  const v = splitVat(total);
+  // 공급가: 계약서가 공급가 기준(excl)이면 항목별 공급가 합(반올림 오차 없음), VAT 포함 기준이면 합계/1.1
+  const v = p.vatMode === "excl" && p.items.every((i) => i.supply != null)
+    ? (() => { const amount = p.items.reduce((s, i) => s + (Number(i.supply) || 0), 0); return { amount, taxAmount: total - amount, totalAmount: total }; })()
+    : splitVat(total);
   const lbl = KIND_LBL[p.requestKind] || p.requestKind;
   const work = p.contract.title ? ` ${p.contract.title}` : "";
   const seq = (p.contract.seq || 1) > 1 ? ` ${p.contract.seq}차` : "";

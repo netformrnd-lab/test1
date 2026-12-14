@@ -136,7 +136,15 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   const q12=await pg.evaluate(()=>{ const e=document.getElementById('ar-q'); e.value='대전 파'; const before=e; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); const same=document.getElementById('ar-q')===before; e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})); return {same,q:arF.q,val:document.getElementById('ar-q').value,rows:document.querySelectorAll('.ar-table tbody tr').length} })
   console.log('  q12:',JSON.stringify(q12))
   ok(q12.same&&q12.q==='대전 파'&&q12.val==='대전 파'&&q12.rows>=1,'한글 조합 중(isComposing)엔 화면 유지 · 조합 끝나면 검색 반영')
+  // 한 글자씩(조합 과정처럼) 바꿔도 입력창 요소가 교체되지 않고 값이 남는지: 태 → 태ㅇ → 태영
+  const q13=await pg.evaluate(()=>{ const e0=document.getElementById('ar-q'); const steps=['태','태ㅇ','태영']; const same=[]; for(const v of steps){ const e=document.getElementById('ar-q'); e.value=v; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); same.push(document.getElementById('ar-q')===e0); } return {same,val:document.getElementById('ar-q').value,q:arF.q,rows:[...document.querySelectorAll('.ar-table tbody tr .pj-name')].map(e=>e.textContent)} })
+  ok(q13.same.every(Boolean)&&q13.val==='태영'&&q13.q==='태영'&&q13.rows.length===1&&/태영데시앙/.test(q13.rows[0]),'조합 중 한 글자씩 바뀌어도 입력창 요소 유지 · 마지막 글자 안 지워짐 · 표만 갱신')
   await pg.evaluate(()=>arResetFilters())
+  // 거래처 명부 검색도 표만 갱신
+  await pg.evaluate(()=>openPartners()); await pg.waitForTimeout(60)
+  const q14=await pg.evaluate(()=>{ const e0=document.getElementById('pt-q'); e0.value='한빛'; e0.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); return {same:document.getElementById('pt-q')===e0,rows:document.querySelectorAll('#pt-tbl tr').length,txt:document.querySelector('#pt-tbl').textContent} })
+  ok(q14.same&&q14.rows===1&&/한빛건설/.test(q14.txt),'거래처 명부 검색: 입력창 유지 · 표만 갱신')
+  await pg.evaluate(()=>closeModal())
   // 10) 대조 기능
   await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[
     {site:'대전 파밀리에아파트',contract_id:'x1',seq:1,stage:'공사중',contract_amount:12000000,biz_sync:true,linked:true,match:'linked',their:{id:'B1',complex:'대전 파밀리에',name:'외벽 감리',client:'(주)가나건설',total:12000000},ours:[{kind:'down',amount:6000000,invoice_at:'2026-11-26',paid_amount:null},{kind:'final',amount:6000000}],theirs:[{phase:'downPayment',kinds:['down'],amount:6000000,requestNo:'TIR-26-0003',status:'발행완료',issueDate:'2026-11-26',total:6000000,depSum:6000000,depDate:'2026-11-28'},{phase:'finalPayment',kinds:['final'],amount:6000000}]},

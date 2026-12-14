@@ -2698,13 +2698,29 @@ async function arOpenMail(itemId){ const i=RITEMS.find(x=>x.id===itemId); if(!i)
 async function ensureArTemplate(){ if(ntList().some(t=>t.name==='정산 요청'))return; const t=DEFAULT_TEMPLATES.find(x=>x.name==='정산 요청'); if(!t)return; if(!PHASEB_OK.templates)return; try{ const {data,error}=await sb.from('message_templates').insert({name:t.name,category:t.category,subject:t.subject,body:t.body}).select('*').single(); if(!error&&data)TEMPLATES.push(data); }catch(e){} }
 // ── 화면 ──
 function setArTab(t){ arTab=t; renderReceivables(); }
-// 검색창은 화면을 다시 그릴 때 같이 지워지므로, 한글 조합 중(isComposing)에는 기다렸다가 조합이 끝난 뒤 걸러 주고 커서를 되돌려 놓음
-function arFilterChange(ev){ if(ev&&ev.type==='input'&&ev.isComposing)return; const fromQ=!!(ev&&ev.target&&ev.target.id==='ar-q');
-  arF={stage:($('ar-stage')||{}).value||'',status:($('ar-status')||{}).value||'',inv:($('ar-inv')||{}).value||'',aud:($('ar-aud')||{}).value||'',q:(($('ar-q')||{}).value||'').trim().toLowerCase(),qRaw:(($('ar-q')||{}).value||'')}; renderReceivables();
-  if(fromQ){ const e=$('ar-q'); if(e){ e.focus(); const n=e.value.length; try{ e.setSelectionRange(n,n); }catch(x){} } } }
+// 검색·필터는 목록 표(#ar-tbl)만 다시 그림 → 검색창이 그대로라 포커스·한글 조합이 끊기지 않음
+function arFilterChange(ev){ arF={stage:($('ar-stage')||{}).value||'',status:($('ar-status')||{}).value||'',inv:($('ar-inv')||{}).value||'',aud:($('ar-aud')||{}).value||'',q:(($('ar-q')||{}).value||'').trim().toLowerCase(),qRaw:(($('ar-q')||{}).value||'')};
+  const t=$('ar-tbl'); if(t)t.innerHTML=arTableHtml(); else renderReceivables(); }
 function arResetFilters(){ arF={stage:'',status:'',inv:'',aud:'',q:'',qRaw:''}; arTab='all'; renderReceivables(); }
 function arRows(){ return arContracts().map(c=>{ const a=arAptOf(c); const out=arOut(c); const al=arAlerts(c); return {c,a,fee:arFee(c),paid:arPaid(c),out,al,hot:al.filter(x=>x.overdue),status:arStatusOf(c),inv:arInvState(c),grp:arStageGroup(c)}; }); }
 function arTabFilter(r){ switch(arTab){ case 'check': return r.hot.some(x=>x.step!=='request')||r.status==='check'; case 'request': return r.hot.some(x=>x.step==='request')||r.status==='request'; case 'wait': return r.status==='wait'; case 'mailed': return r.status==='mailed'; case 'hold': return r.status==='hold'; case 'inprog': return r.status==='inprog'; case 'paid': return r.status==='paid'; default: return r.status!=='paid'; } }
+// 목록 표만 따로 그림 — 검색창에 글자를 칠 때 입력창은 그대로 두고 표만 바꾸기 위해(한글 조합이 끊기지 않음)
+function arTableHtml(all){ all=all||arRows(); const sum=list=>list.reduce((s,r)=>s+Math.max(0,r.out||0),0);
+  // 필터 적용
+  let list=all.filter(arTabFilter);
+  if(arF.stage)list=list.filter(r=>r.grp===arF.stage); if(arF.status)list=list.filter(r=>r.status===arF.status); if(arF.inv)list=list.filter(r=>r.inv===arF.inv); if(arF.aud)list=list.filter(r=>aptAuditors(r.a).includes(arF.aud));
+  if(arF.q)list=list.filter(r=>((r.a.name||'')+' '+(r.a.region||'')+' '+scShort(r.c)).toLowerCase().includes(arF.q));
+  list.sort((x,y)=>(y.out||0)-(x.out||0)||(x.a.name||'').localeCompare(y.a.name||'','ko'));
+  const rowsHtml=list.length?list.map(r=>{ const c=r.c,a=r.a; const items=arItems(c.id).filter(i=>arItemAmount(c,i)>0); const invTxt=r.inv==='none'?'<span class="pill red">미발행</span>':(r.inv==='part'?'<span class="pill no">일부 발행</span>':'<span class="pill ok">전액 발행</span>'); const invSub=items.filter(i=>i.invoice_at).map(i=>AR_KIND_LBL[i.kind]+' '+String(i.invoice_at).slice(5)).join(' · ');
+      const paidSub=items.filter(i=>arItemPaid(i)>0).map(i=>AR_KIND_LBL[i.kind]+(i.paid_at?' '+String(i.paid_at).slice(5):'')).join(' · '); const hot=r.hot[0];
+      const mg=stageMeta(c.stage); const nextTxt=c.ar_next?esc(c.ar_next)+(c.ar_next_due?` <small>~${esc(String(c.ar_next_due).slice(5))}</small>`:''):(hot?esc(hot.label):'<span style="color:var(--mut)">-</span>');
+      return `<tr onclick="openArDetail('${c.id}')"><td><div class="pj-name">${esc(a.name)}</div><div class="pj-sub">${esc(a.region)||'지역 미입력'} · ${esc(scShort(c))} · <span class="pill" style="background:${mg[3]}1a;color:${mg[3]};font-size:10px;padding:1px 6px">${esc(mg[1])}</span></div></td>
+        <td class="money">${r.fee!=null?r.fee.toLocaleString():'-'}</td><td>${invTxt}${invSub?`<div class="pj-sub">${esc(invSub)}</div>`:''}${arBizCell(items)}</td><td class="money">${r.paid?r.paid.toLocaleString():'<span style="color:var(--mut)">-</span>'}${paidSub?`<div class="pj-sub">${esc(paidSub)}</div>`:''}</td>
+        <td class="money ${r.out>0?'red':'green'}">${r.out==null?'-':(r.out<=0?'0 · 완납':r.out.toLocaleString())}${hot?arBadgeHtml(c):''}</td><td><span class="pill ${AR_STATUS_CLS[r.status]}">${AR_STATUS_LBL[r.status]}</span></td><td class="ar-next">${nextTxt}</td>
+        <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.fin_checked_at?'on':''}" onclick="arToggleFin('${c.id}')" title="경영지원팀 확인">${c.fin_checked_at?'✓':''}</button>${c.fin_checked_at?`<div class="who">${esc(String(c.fin_checked_at).slice(5,10))}</div>`:''}</td>
+        <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.ops_done_at?'on2':''}" onclick="arToggleOps('${c.id}')" title="운영 완료">${c.ops_done_at?'✓':''}</button>${c.ops_done_at?`<div class="who">${esc(String(c.ops_done_at).slice(5,10))}</div>`:''}</td></tr>`; }).join(''):`<tr><td colspan="9"><div class="empty">조건에 맞는 현장이 없어요</div></td></tr>`;
+  const table=`<div class="ar-cnt">총 ${list.length}건 · 표시 중인 미수금 합계 <b>${sum(list).toLocaleString()}원</b> · 미수금 큰 순 · 금액은 VAT 포함</div><div style="overflow:auto"><table class="ar-table"><thead><tr><th>현장명 / 계약 건</th><th style="text-align:right">계약금액</th><th>세금계산서</th><th style="text-align:right">입금</th><th style="text-align:right">미수금</th><th>처리 상태</th><th>다음 할 일</th><th style="text-align:center">경영지원<br>확인</th><th style="text-align:center">운영<br>완료</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+  return table; }
 function renderReceivables(){
   const root=$('arRoot'); if(!root)return;
   if(!arOn()){ root.innerHTML=`<div class="card"><h3>미수금 관리</h3><div class="empty">아직 저장 테이블이 없어요. Supabase SQL Editor에서 <b>backend/migration-receivables.sql</b> 을 한 번 실행하면 공사관리의 계약 건이 자동으로 들어와요.</div></div>`; setBadge('c-ar',0); return; }
@@ -2713,11 +2729,6 @@ function renderReceivables(){
   const grp=k=>open.filter(r=>r.grp===k);
   const alerts=all.flatMap(r=>r.al.map(x=>({...x,r}))).filter(x=>x.overdue||dayGap(today,x.due)<=2).sort((x,y)=>String(x.due).localeCompare(String(y.due)));
   const dueNow=alerts.filter(x=>x.overdue); setBadge('c-ar',dueNow.length);
-  // 필터 적용
-  let list=all.filter(arTabFilter);
-  if(arF.stage)list=list.filter(r=>r.grp===arF.stage); if(arF.status)list=list.filter(r=>r.status===arF.status); if(arF.inv)list=list.filter(r=>r.inv===arF.inv); if(arF.aud)list=list.filter(r=>aptAuditors(r.a).includes(arF.aud));
-  if(arF.q)list=list.filter(r=>((r.a.name||'')+' '+(r.a.region||'')+' '+scShort(r.c)).toLowerCase().includes(arF.q));
-  list.sort((x,y)=>(y.out||0)-(x.out||0)||(x.a.name||'').localeCompare(y.a.name||'','ko'));
   const cnt=k=>{ const o=arTab; arTab=k; const n=all.filter(arTabFilter).length; arTab=o; return n; };
   const tabs=[['all','전체'],['check','바로 확인'],['request','청구 필요'],['wait','입금 대기'],['mailed','메일 발송'],['hold','보류'],['inprog','공사 진행중'],['paid','입금 완료']];
   const fmtW=n=>n==null?'-':(n>=1e4?Math.round(n/1e4).toLocaleString()+'만원':n.toLocaleString()+'원');
@@ -2733,15 +2744,7 @@ function renderReceivables(){
     <select id="ar-inv" class="inp" onchange="arFilterChange()"><option value="">계산서 전체</option><option value="none" ${arF.inv==='none'?'selected':''}>미발행</option><option value="part" ${arF.inv==='part'?'selected':''}>일부 발행</option><option value="full" ${arF.inv==='full'?'selected':''}>전액 발행</option></select>
     <select id="ar-aud" class="inp" onchange="arFilterChange()"><option value="">담당 전체</option>${auds.map(m=>`<option value="${m.id}" ${arF.aud===m.id?'selected':''}>${esc(m.name||loginId(m))}</option>`).join('')}</select>
     <input id="ar-q" class="inp" placeholder="현장명 · 지역 검색" value="${esc(arF.qRaw!=null?arF.qRaw:arF.q)}" oninput="arFilterChange(event)" style="min-width:200px"><button class="b line" onclick="arResetFilters()">초기화</button><span style="flex:1"></span>${bizOn()?`<button class="b line" onclick="openPartners()">거래처 명부</button><button class="b line" onclick="openBizPanel()">경영지원 연동${RITEMS.some(i=>i.biz_push==='error')?' <span class="pill red" style="font-size:10px;padding:1px 6px">오류</span>':''}</button>`:''}<button class="b line" onclick="exportArExcel()">엑셀 내보내기</button></div>`;
-  const rowsHtml=list.length?list.map(r=>{ const c=r.c,a=r.a; const items=arItems(c.id).filter(i=>arItemAmount(c,i)>0); const invTxt=r.inv==='none'?'<span class="pill red">미발행</span>':(r.inv==='part'?'<span class="pill no">일부 발행</span>':'<span class="pill ok">전액 발행</span>'); const invSub=items.filter(i=>i.invoice_at).map(i=>AR_KIND_LBL[i.kind]+' '+String(i.invoice_at).slice(5)).join(' · ');
-      const paidSub=items.filter(i=>arItemPaid(i)>0).map(i=>AR_KIND_LBL[i.kind]+(i.paid_at?' '+String(i.paid_at).slice(5):'')).join(' · '); const hot=r.hot[0];
-      const mg=stageMeta(c.stage); const nextTxt=c.ar_next?esc(c.ar_next)+(c.ar_next_due?` <small>~${esc(String(c.ar_next_due).slice(5))}</small>`:''):(hot?esc(hot.label):'<span style="color:var(--mut)">-</span>');
-      return `<tr onclick="openArDetail('${c.id}')"><td><div class="pj-name">${esc(a.name)}</div><div class="pj-sub">${esc(a.region)||'지역 미입력'} · ${esc(scShort(c))} · <span class="pill" style="background:${mg[3]}1a;color:${mg[3]};font-size:10px;padding:1px 6px">${esc(mg[1])}</span></div></td>
-        <td class="money">${r.fee!=null?r.fee.toLocaleString():'-'}</td><td>${invTxt}${invSub?`<div class="pj-sub">${esc(invSub)}</div>`:''}${arBizCell(items)}</td><td class="money">${r.paid?r.paid.toLocaleString():'<span style="color:var(--mut)">-</span>'}${paidSub?`<div class="pj-sub">${esc(paidSub)}</div>`:''}</td>
-        <td class="money ${r.out>0?'red':'green'}">${r.out==null?'-':(r.out<=0?'0 · 완납':r.out.toLocaleString())}${hot?arBadgeHtml(c):''}</td><td><span class="pill ${AR_STATUS_CLS[r.status]}">${AR_STATUS_LBL[r.status]}</span></td><td class="ar-next">${nextTxt}</td>
-        <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.fin_checked_at?'on':''}" onclick="arToggleFin('${c.id}')" title="경영지원팀 확인">${c.fin_checked_at?'✓':''}</button>${c.fin_checked_at?`<div class="who">${esc(String(c.fin_checked_at).slice(5,10))}</div>`:''}</td>
-        <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.ops_done_at?'on2':''}" onclick="arToggleOps('${c.id}')" title="운영 완료">${c.ops_done_at?'✓':''}</button>${c.ops_done_at?`<div class="who">${esc(String(c.ops_done_at).slice(5,10))}</div>`:''}</td></tr>`; }).join(''):`<tr><td colspan="9"><div class="empty">조건에 맞는 현장이 없어요</div></td></tr>`;
-  const table=`<div class="ar-cnt">총 ${list.length}건 · 표시 중인 미수금 합계 <b>${sum(list).toLocaleString()}원</b> · 미수금 큰 순 · 금액은 VAT 포함</div><div style="overflow:auto"><table class="ar-table"><thead><tr><th>현장명 / 계약 건</th><th style="text-align:right">계약금액</th><th>세금계산서</th><th style="text-align:right">입금</th><th style="text-align:right">미수금</th><th>처리 상태</th><th>다음 할 일</th><th style="text-align:center">경영지원<br>확인</th><th style="text-align:center">운영<br>완료</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+  const table=arTableHtml(all);
   const finNotes=RNOTES.filter(n=>n.team==='fin').slice(0,5);
   const rail=`<div class="card"><h3>처리할 업무 <span class="pill blue">${dueNow.length+all.filter(r=>r.status==='request').length}건</span></h3><div class="dz-etc">
       <div><span>바로 확인 (1차·2차·메일·전화)</span><b style="color:var(--red)">${dueNow.filter(x=>x.step!=='request'&&x.step!=='hold').length}건</b></div>
@@ -2752,8 +2755,7 @@ function renderReceivables(){
     ${bizRailCard()}<div class="card ar-roles"><h3>역할 구분</h3><div><span class="ar-tag ops">운영</span>청구 요청 · 1차/2차 확인 · 메일 · 전화 · 처리 상태 · 운영 완료</div><div><span class="ar-tag fin">경영지원</span>세금계산서 발행일 · 입금액·입금일 · 확인 체크</div><div class="mut">모든 체크에 사람·시간이 남고, 입금 완료 처리는 두 팀 모두 할 수 있어요</div></div>`;
   root.innerHTML=`<div class="head"><div><h2>미수금 관리 <span class="pj-total">${open.filter(r=>(r.out||0)>0).length}</span></h2><div class="desc">공사관리의 계약 건이 자동으로 들어와요 · 운영본부와 경영지원팀이 같은 화면에서 청구 · 발행 · 입금을 확인합니다 · 기준일 = 청구 요청일</div></div></div>
     ${kpi}<div class="ar-grid"><div><div class="card"><h3>오늘 확인할 회수 <span class="pill ${dueNow.length?'red':'gray'}">${dueNow.length}건</span> <span style="font-size:11px;color:var(--mut);font-weight:600;margin-left:6px">관제센터 2단계 카드에도 같이 보여요</span></h3>${alertRows}</div>
-    <div class="card">${tabsHtml}${filt}${table}</div></div><div>${rail}</div></div>`;
-  const qEl=$('ar-q'); if(qEl)qEl.addEventListener('compositionend',arFilterChange);   // 한글 조합이 끝나는 순간 검색(oncompositionend 속성은 안 먹음)
+    <div class="card">${tabsHtml}${filt}<div id="ar-tbl">${table}</div></div></div><div>${rail}</div></div>`;
 }
 function arAlertActs(x){ const i=x.item; if(!i)return `<button class="b line sm" onclick="openArDetail('${x.c.id}')">열기</button>`; const id=i.id;
   switch(x.step){ case 'request': return `<button class="b blue sm" onclick="event.stopPropagation();openArRequest('${id}')">청구 요청</button>`;
@@ -2824,14 +2826,16 @@ async function readContractPartner(){ const o={}; const s=$('sc-bizsync'); if(s)
 // ── 거래처 명부 ──
 let bizQ='';
 function openPartners(){ openModal('<div id="ptRoot"></div>',true); renderPartners(); }
-function ptSearch(ev){ if(ev&&ev.type==='input'&&ev.isComposing)return; bizQ=(($('pt-q')||{}).value||''); renderPartners(); const e=$('pt-q'); if(e){ e.focus(); const n=e.value.length; try{ e.setSelectionRange(n,n); }catch(x){} } }
-function renderPartners(){ const box=$('ptRoot'); if(!box)return; const q=bizQ.toLowerCase(); const useCnt=p=>SCONTRACTS.filter(c=>c.partner_id===p.id).length;
+function ptSearch(ev){ bizQ=(($('pt-q')||{}).value||''); const t=$('pt-tbl'); if(t)t.innerHTML=ptRowsHtml(); else renderPartners(); }
+function ptRowsHtml(){ const q=bizQ.toLowerCase(); const useCnt=p=>SCONTRACTS.filter(c=>c.partner_id===p.id).length;
   const list=PARTNERS.filter(p=>!q||((p.name||'')+' '+(p.reg_no||'')+' '+(p.rep_name||'')).toLowerCase().includes(q)).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ko'));
+  return list.length?list.map(p=>`<tr><td><b>${esc(p.name)}</b>${p.address?`<div class="pj-sub">${esc(p.address)}</div>`:''}</td><td>${esc(p.reg_no)||'-'}</td><td>${esc(p.rep_name)||'-'}</td><td>${esc(p.email)||'-'}</td><td>${p.biz_cert_path?`<span class="link" onclick="openPartnerCert('${p.id}')">${esc(p.biz_cert_name||'파일')}</span>${p.biz_cert_sent_at?'<div class="pj-sub">경영지원 전달됨 '+esc(String(p.biz_cert_sent_at).slice(0,10))+'</div>':''}`:'<span class="pill red">없음</span>'}</td><td>${useCnt(p)}건</td><td><button class="b line sm" onclick="openPartnerEdit('${p.id}')">수정</button></td></tr>`).join(''):'<tr><td colspan="7"><div class="empty">등록된 거래처가 없어요</div></td></tr>'; }
+function renderPartners(){ const box=$('ptRoot'); if(!box)return;
   box.innerHTML=mHead('거래처 명부 <span class="pill gray">'+PARTNERS.length+'</span>')+`<div class="pj-sub" style="margin:-6px 0 10px">세금계산서 발행 대상 · 사업자등록증 상 정식 상호로 적어요 · 같은 거래처의 두 번째 현장부터는 사업자등록증을 다시 보내지 않아요</div>
     <div class="toolbar" style="margin-bottom:10px"><input id="pt-q" class="inp" placeholder="상호 · 사업자번호 · 대표자 검색" value="${esc(bizQ)}" oninput="ptSearch(event)" style="flex:1"><button class="b blue" onclick="openPartnerEdit(null)">+ 거래처 추가</button></div>
-    <div style="overflow:auto;max-height:60vh"><table class="ar-table"><thead><tr><th>정식 상호</th><th>사업자번호</th><th>대표자</th><th>이메일</th><th>사업자등록증</th><th>사용 현장</th><th></th></tr></thead><tbody>${list.length?list.map(p=>`<tr><td><b>${esc(p.name)}</b>${p.address?`<div class="pj-sub">${esc(p.address)}</div>`:''}</td><td>${esc(p.reg_no)||'-'}</td><td>${esc(p.rep_name)||'-'}</td><td>${esc(p.email)||'-'}</td><td>${p.biz_cert_path?`<span class="link" onclick="openPartnerCert('${p.id}')">${esc(p.biz_cert_name||'파일')}</span>${p.biz_cert_sent_at?'<div class="pj-sub">경영지원 전달됨 '+esc(String(p.biz_cert_sent_at).slice(0,10))+'</div>':''}`:'<span class="pill red">없음</span>'}</td><td>${useCnt(p)}건</td><td><button class="b line sm" onclick="openPartnerEdit('${p.id}')">수정</button></td></tr>`).join(''):'<tr><td colspan="7"><div class="empty">등록된 거래처가 없어요</div></td></tr>'}</tbody></table></div>
+    <div style="overflow:auto;max-height:60vh"><table class="ar-table"><thead><tr><th>정식 상호</th><th>사업자번호</th><th>대표자</th><th>이메일</th><th>사업자등록증</th><th>사용 현장</th><th></th></tr></thead><tbody id="pt-tbl">${ptRowsHtml()}</tbody></table></div>
     <div class="modal-actions"><span style="flex:1"></span><button class="b line" onclick="closeModal()">닫기</button></div>`;
-  const qEl=$('pt-q'); if(qEl)qEl.addEventListener('compositionend',ptSearch); }
+}
 function openPartnerEdit(id){ const p=(id?partnerOf(id):null)||{}; const f=(k,l,ph,type)=>`<div class="fld"><label>${l}</label><input id="pt-${k}" type="${type||'text'}" value="${esc(p[k])||''}" placeholder="${ph||''}"></div>`;
   openModal(mHead(id?'거래처 수정':'거래처 추가')+`${f('name','정식 상호 (사업자등록증 기준) *','예: 주식회사 ○○건설')}<div class="frow">${f('reg_no','사업자등록번호','000-00-00000')}${f('rep_name','대표자')}</div><div class="frow">${f('email','세금계산서 수신 이메일','','email')}${f('phone','연락처')}</div>${f('address','사업장 주소')}<div class="frow">${f('biz_type','업태','예: 건설업')}${f('biz_item','종목','예: 도장공사')}</div>
     <div class="fld"><label>사업자등록증 (사진 · PDF, 10MB 이하)</label>${p.biz_cert_path?`<div class="pj-sub" style="margin-bottom:4px">현재: <span class="link" onclick="openPartnerCert('${p.id}')">${esc(p.biz_cert_name||'파일')}</span>${p.biz_cert_sent_at?' · 경영지원팀에 전달됨 (새 파일을 올리면 다음 요청에 다시 첨부돼요)':''}</div>`:''}<input id="pt-cert" type="file" accept="image/*,application/pdf"></div>

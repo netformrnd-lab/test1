@@ -23,5 +23,9 @@ t('그쪽에서 먼저 올린 요청 → 우리 청구 요청일 채움(청구 �
 t('VAT 기준: 공급가 계약(excl)은 ×1.1 합계 · 요청 문서 공급가는 항목 공급가 합', ()=>{ assert.equal(L.grossOf(2000000,'excl'),2200000); assert.equal(L.grossOf(2200000,'incl'),2200000); assert.equal(L.supplyOf(2200000,'incl'),2000000); assert.equal(L.supplyOf(1234567,'excl'),1234567);
   const d=L.buildRequestDoc({...input,vatMode:'excl',items:[{id:'i1',kind:'down',amount:1358024,supply:1234567}]}); assert.equal(d.amount,1234567); assert.equal(d.taxAmount,123457); assert.equal(d.totalAmount,1358024);
   const d2=L.buildRequestDoc({...input,vatMode:'incl'}); assert.equal(d2.amount,1500000); assert.equal(d2.totalAmount,1650000); });
+t('항목 분할: excl 은 공급가 비율 분할 후 항목별 VAT(경영지원 부가세 별도와 동일) · 요청 문서 vatMode', ()=>{ const a=L.itemSplit(2000001,'excl',{down:50,mid:0,final:50}); assert.deepEqual(a.supply,{down:1000001,mid:0,final:1000000}); assert.deepEqual(a.gross,{down:1100001,mid:0,final:1100000});
+  const b=L.itemSplit(2200000,'incl',{down:50,mid:0,final:50}); assert.deepEqual(b.gross,{down:1100000,mid:0,final:1100000}); assert.equal(b.supply.down,1000000);
+  const d=L.buildRequestDoc({...input,vatMode:'excl',items:[{id:'i1',kind:'down',amount:1100001,supply:1000001}]}); assert.equal(d.amount,1000001); assert.equal(d.taxAmount,100000); assert.equal(d.totalAmount,1100001); assert.equal(d.vatMode,'exclude');
+  assert.equal(L.buildRequestDoc({...input,vatMode:'incl'}).vatMode,'include'); });
 t('base64 청크', ()=>{ const s='a'.repeat(L.BLOB_CHUNK_CHARS*2+5); const ch=L.chunkString(s); assert.equal(ch.length,3); assert.equal(ch[2].length,5); assert.equal(L.bytesToBase64(new TextEncoder().encode('hello')),'aGVsbG8='); });
 console.log(process.exitCode?'FAIL':`ALL PASS (${n})`);

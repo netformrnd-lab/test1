@@ -2606,7 +2606,7 @@ async function deleteContract(cid){
 async function openContractFile(fileUrl,kind){ let open=fileUrl; if(fileUrl&&!/^https?:\/\//i.test(fileUrl)){ const {data,error}=await sb.storage.from('contracts').createSignedUrl(fileUrl,300); if(error||!data){alert('계약서를 여는 중 오류가 났어요');return;} open=data.signedUrl; } window.open(open,'_blank','noopener'); }
 /* ===== 미수금 관리 — receivable_items(청구 항목) · receivable_notes(메모) · site_contracts.ar_*(처리 상태). 콘솔 전용 · 앱은 읽지 않음
    입금 합계는 site_contracts.received_amount → apartments.received_amount 로 기존 경로 그대로 복사(syncAptFromContracts) ===== */
-let RITEMS=[], RNOTES=[], PARTNERS=[], BIZC=[], BIZLOG=[], RI_MATED=false, arTab='all', arF={stage:'',status:'',inv:'',aud:'',q:'',qRaw:''}, arDetailCid=null, arNoteTeam='ops';
+let RITEMS=[], RNOTES=[], PARTNERS=[], BIZC=[], BIZLOG=[], RI_MATED=false, arTab='all', arF={stage:'',status:'',inv:'',aud:'',vat:'',q:'',qRaw:''}, arDetailCid=null, arNoteTeam='ops';
 function arOn(){ return !!PHASEB_OK.receivables; }
 const AR_KINDS=[['down','계약금'],['mid','중도금'],['final','잔금']];
 const AR_KIND_LBL=Object.fromEntries(AR_KINDS);
@@ -2620,17 +2620,23 @@ function dayGap(a,b){ const x=new Date(String(a).slice(0,10)+'T00:00:00'), y=new
 function arItems(cid){ return RITEMS.filter(i=>i.site_contract_id===cid).sort((a,b)=>['down','mid','final'].indexOf(a.kind)-['down','mid','final'].indexOf(b.kind)); }
 function arAptOf(c){ return APTS.find(a=>a.id===c.apartment_id)||{id:c.apartment_id,name:'(삭제된 현장)'}; }
 function arView(c){ return {...arAptOf(c),_c:c}; }
-function arItemAmount(c,i){ if(i.amount_override!=null)return +i.amount_override; const sp=paySplit(cGross(c,numN(c.contract_amount)),payRatio(arView(c))); const v=sp[i.kind]; return v==null?0:+v; }
+// 항목 공급가 / 합계. 계약서 금액이 VAT 별도(excl)면 공급가를 비율로 나눈 뒤 항목마다 VAT = round(공급가×0.1) — 경영지원팀 '부가세 별도' 입력과 같은 계산
+function arItemSupply(c,i){ if(i.amount_override!=null)return Math.round(+i.amount_override/1.1); const ca=numN(c.contract_amount); if(ca==null)return 0; const r=payRatio(arView(c));
+  if(cVat(c)==='excl'){ const v=paySplit(ca,r)[i.kind]; return v==null?0:+v; } const g=paySplit(ca,r)[i.kind]; return g==null?0:Math.round(+g/1.1); }
+function arItemAmount(c,i){ if(i.amount_override!=null)return +i.amount_override; const ca=numN(c.contract_amount); if(ca==null)return 0; const r=payRatio(arView(c));
+  if(cVat(c)==='excl'){ const sup=paySplit(ca,r)[i.kind]; return sup==null?0:(+sup+Math.round(+sup*0.1)); } const v=paySplit(ca,r)[i.kind]; return v==null?0:+v; }
 function arItemPaid(i){ return +i.paid_amount||0; }
 function arItemDone(c,i){ const amt=arItemAmount(c,i); return i.status==='paid'||(amt>0&&arItemPaid(i)>=amt); }
 function arPaid(c){ return arItems(c.id).reduce((s,i)=>s+arItemPaid(i),0); }
 // 금액 기준: excl = 계약서 금액이 공급가(VAT 미포함) → 미수금·청구는 ×1.1 합계로 · incl = 이미 VAT 포함
-function cVat(c){ return (PHASEB_OK.vatmode&&c&&c.vat_mode==='excl')?'excl':'incl'; }
+function cVat(c){ if(!PHASEB_OK.vatmode)return 'incl'; return (c&&c.vat_mode==='incl')?'incl':'excl'; }   // 기본 = 계약서 금액(VAT 별도) · 'incl' 은 특이 계약만
 function cGross(c,v){ if(v==null)return null; return cVat(c)==='excl'?Math.round(+v*1.1):+v; }
 function cSupply(c,v){ if(v==null)return null; return cVat(c)==='excl'?+v:Math.round(+v/1.1); }
 function vatSelHtml(id,cur){ if(!PHASEB_OK.vatmode)return ''; return `<div class="fld"><label>금액 기준</label><select id="${id}"><option value="excl" ${cur!=='incl'?'selected':''}>VAT 미포함 · 공급가 (계약서 금액)</option><option value="incl" ${cur==='incl'?'selected':''}>VAT 포함 · 합계</option></select></div>`; }
 function readVatSel(id){ const el=$(id); return (PHASEB_OK.vatmode&&el)?{vat_mode:el.value==='incl'?'incl':'excl'}:{}; }
-function arFee(c){ return cGross(c,numN(c.contract_amount)); }
+// 계약 합계(VAT 포함) = 항목 합계와 같게 (항목별 반올림 포함)
+function cGrossTotal(c){ const ca=numN(c.contract_amount); if(ca==null)return null; if(cVat(c)!=='excl')return ca; const r=payRatio(arView(c)); const sp=paySplit(ca,r); return ['down','mid','final'].reduce((t,k)=>t+(sp[k]?(+sp[k]+Math.round(+sp[k]*0.1)):0),0); }
+function arFee(c){ return cGrossTotal(c); }
 function arOut(c){ const f=arFee(c); if(f==null)return null; const items=arItems(c.id); return f-(items.length?arPaid(c):(+c.received_amount||0)); }
 function arNeedsRequest(c,kind){ const st=c.stage; if(kind==='down')return true; if(kind==='final')return st==='준공처리중'||st==='준공'; return st==='공사중'||st==='준공처리중'||st==='준공'; }
 // 회수 알림: 계약 건의 열린 항목마다 지금 해야 할 단계 1개 (overdue=오늘 이후 해야 하는 것)
@@ -2699,9 +2705,9 @@ async function ensureArTemplate(){ if(ntList().some(t=>t.name==='정산 요청')
 // ── 화면 ──
 function setArTab(t){ arTab=t; renderReceivables(); }
 // 검색·필터는 목록 표(#ar-tbl)만 다시 그림 → 검색창이 그대로라 포커스·한글 조합이 끊기지 않음
-function arFilterChange(ev){ arF={stage:($('ar-stage')||{}).value||'',status:($('ar-status')||{}).value||'',inv:($('ar-inv')||{}).value||'',aud:($('ar-aud')||{}).value||'',q:(($('ar-q')||{}).value||'').trim().toLowerCase(),qRaw:(($('ar-q')||{}).value||'')};
+function arFilterChange(ev){ arF={stage:($('ar-stage')||{}).value||'',status:($('ar-status')||{}).value||'',inv:($('ar-inv')||{}).value||'',aud:($('ar-aud')||{}).value||'',vat:($('ar-vat')||{}).value||'',q:(($('ar-q')||{}).value||'').trim().toLowerCase(),qRaw:(($('ar-q')||{}).value||'')};
   const t=$('ar-tbl'); if(t)t.innerHTML=arTableHtml(); else renderReceivables(); }
-function arResetFilters(){ arF={stage:'',status:'',inv:'',aud:'',q:'',qRaw:''}; arTab='all'; renderReceivables(); }
+function arResetFilters(){ arF={stage:'',status:'',inv:'',aud:'',vat:'',q:'',qRaw:''}; arTab='all'; renderReceivables(); }
 function arRows(){ return arContracts().map(c=>{ const a=arAptOf(c); const out=arOut(c); const al=arAlerts(c); return {c,a,fee:arFee(c),paid:arPaid(c),out,al,hot:al.filter(x=>x.overdue),status:arStatusOf(c),inv:arInvState(c),grp:arStageGroup(c)}; }); }
 function arTabFilter(r){ switch(arTab){ case 'check': return r.hot.some(x=>x.step!=='request')||r.status==='check'; case 'request': return r.hot.some(x=>x.step==='request')||r.status==='request'; case 'wait': return r.status==='wait'; case 'mailed': return r.status==='mailed'; case 'hold': return r.status==='hold'; case 'inprog': return r.status==='inprog'; case 'paid': return r.status==='paid'; default: return r.status!=='paid'; } }
 // 목록 표만 따로 그림 — 검색창에 글자를 칠 때 입력창은 그대로 두고 표만 바꾸기 위해(한글 조합이 끊기지 않음)
@@ -2710,16 +2716,17 @@ function arTableHtml(all){ all=all||arRows(); const sum=list=>list.reduce((s,r)=
   let list=all.filter(arTabFilter);
   if(arF.stage)list=list.filter(r=>r.grp===arF.stage); if(arF.status)list=list.filter(r=>r.status===arF.status); if(arF.inv)list=list.filter(r=>r.inv===arF.inv); if(arF.aud)list=list.filter(r=>aptAuditors(r.a).includes(arF.aud));
   if(arF.q)list=list.filter(r=>((r.a.name||'')+' '+(r.a.region||'')+' '+scShort(r.c)).toLowerCase().includes(arF.q));
+  if(arF.vat)list=list.filter(r=>cVat(r.c)===arF.vat);
   list.sort((x,y)=>(y.out||0)-(x.out||0)||(x.a.name||'').localeCompare(y.a.name||'','ko'));
   const rowsHtml=list.length?list.map(r=>{ const c=r.c,a=r.a; const items=arItems(c.id).filter(i=>arItemAmount(c,i)>0); const invTxt=r.inv==='none'?'<span class="pill red">미발행</span>':(r.inv==='part'?'<span class="pill no">일부 발행</span>':'<span class="pill ok">전액 발행</span>'); const invSub=items.filter(i=>i.invoice_at).map(i=>AR_KIND_LBL[i.kind]+' '+String(i.invoice_at).slice(5)).join(' · ');
       const paidSub=items.filter(i=>arItemPaid(i)>0).map(i=>AR_KIND_LBL[i.kind]+(i.paid_at?' '+String(i.paid_at).slice(5):'')).join(' · '); const hot=r.hot[0];
       const mg=stageMeta(c.stage); const nextTxt=c.ar_next?esc(c.ar_next)+(c.ar_next_due?` <small>~${esc(String(c.ar_next_due).slice(5))}</small>`:''):(hot?esc(hot.label):'<span style="color:var(--mut)">-</span>');
       return `<tr onclick="openArDetail('${c.id}')"><td><div class="pj-name">${esc(a.name)}</div><div class="pj-sub">${esc(a.region)||'지역 미입력'} · ${esc(scShort(c))} · <span class="pill" style="background:${mg[3]}1a;color:${mg[3]};font-size:10px;padding:1px 6px">${esc(mg[1])}</span></div></td>
-        <td class="money">${r.fee!=null?r.fee.toLocaleString():'-'}</td><td>${invTxt}${invSub?`<div class="pj-sub">${esc(invSub)}</div>`:''}${arBizCell(items)}</td><td class="money">${r.paid?r.paid.toLocaleString():'<span style="color:var(--mut)">-</span>'}${paidSub?`<div class="pj-sub">${esc(paidSub)}</div>`:''}</td>
+        <td class="money">${c.contract_amount!=null?(+c.contract_amount).toLocaleString():'-'}${cVat(c)==='incl'&&PHASEB_OK.vatmode?' <span class="pill no" style="font-size:10px;padding:1px 6px" title="계약서 금액이 VAT 포함으로 적힌 특이 계약">VAT 포함</span>':''}${r.fee!=null&&cVat(c)==='excl'?`<div class="pj-sub">합계 ${r.fee.toLocaleString()}</div>`:''}</td><td>${invTxt}${invSub?`<div class="pj-sub">${esc(invSub)}</div>`:''}${arBizCell(items)}</td><td class="money">${r.paid?r.paid.toLocaleString():'<span style="color:var(--mut)">-</span>'}${paidSub?`<div class="pj-sub">${esc(paidSub)}</div>`:''}</td>
         <td class="money ${r.out>0?'red':'green'}">${r.out==null?'-':(r.out<=0?'0 · 완납':r.out.toLocaleString())}${hot?arBadgeHtml(c):''}</td><td><span class="pill ${AR_STATUS_CLS[r.status]}">${AR_STATUS_LBL[r.status]}</span></td><td class="ar-next">${nextTxt}</td>
         <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.fin_checked_at?'on':''}" onclick="arToggleFin('${c.id}')" title="경영지원팀 확인">${c.fin_checked_at?'✓':''}</button>${c.fin_checked_at?`<div class="who">${esc(String(c.fin_checked_at).slice(5,10))}</div>`:''}</td>
         <td style="text-align:center" onclick="event.stopPropagation()"><button class="ar-chk ${c.ops_done_at?'on2':''}" onclick="arToggleOps('${c.id}')" title="운영 완료">${c.ops_done_at?'✓':''}</button>${c.ops_done_at?`<div class="who">${esc(String(c.ops_done_at).slice(5,10))}</div>`:''}</td></tr>`; }).join(''):`<tr><td colspan="9"><div class="empty">조건에 맞는 현장이 없어요</div></td></tr>`;
-  const table=`<div class="ar-cnt">총 ${list.length}건 · 표시 중인 미수금 합계 <b>${sum(list).toLocaleString()}원</b> · 미수금 큰 순 · 금액은 VAT 포함</div><div style="overflow:auto"><table class="ar-table"><thead><tr><th>현장명 / 계약 건</th><th style="text-align:right">계약금액</th><th>세금계산서</th><th style="text-align:right">입금</th><th style="text-align:right">미수금</th><th>처리 상태</th><th>다음 할 일</th><th style="text-align:center">경영지원<br>확인</th><th style="text-align:center">운영<br>완료</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+  const table=`<div class="ar-cnt">총 ${list.length}건 · 표시 중인 미수금 합계 <b>${sum(list).toLocaleString()}원</b> · 미수금 큰 순 · 계약금액은 계약서 금액(VAT 별도가 기본) · 입금·미수금은 VAT 포함 실금액</div><div style="overflow:auto"><table class="ar-table"><thead><tr><th>현장명 / 계약 건</th><th style="text-align:right">계약금액<br><small style="font-weight:600">계약서 · 합계</small></th><th>세금계산서</th><th style="text-align:right">입금</th><th style="text-align:right">미수금</th><th>처리 상태</th><th>다음 할 일</th><th style="text-align:center">경영지원<br>확인</th><th style="text-align:center">운영<br>완료</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
   return table; }
 function renderReceivables(){
   const root=$('arRoot'); if(!root)return;
@@ -2741,6 +2748,7 @@ function renderReceivables(){
   const auds=auditorList();
   const filt=`<div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap"><select id="ar-stage" class="inp" onchange="arFilterChange()"><option value="">현장 상태 전체</option><option value="live" ${arF.stage==='live'?'selected':''}>진행중(계약·착공·공사중)</option><option value="closing" ${arF.stage==='closing'?'selected':''}>준공처리</option><option value="done" ${arF.stage==='done'?'selected':''}>준공</option></select>
     <select id="ar-status" class="inp" onchange="arFilterChange()"><option value="">처리 상태 전체</option>${AR_STATUS.map(([k,l])=>`<option value="${k}" ${arF.status===k?'selected':''}>${l}</option>`).join('')}</select>
+    ${PHASEB_OK.vatmode?`<select id="ar-vat" class="inp" onchange="arFilterChange()"><option value="">금액 기준 전체</option><option value="excl" ${arF.vat==='excl'?'selected':''}>VAT 별도 (계약서 기준)</option><option value="incl" ${arF.vat==='incl'?'selected':''}>VAT 포함 (특이 계약 ${SCONTRACTS.filter(c=>cVat(c)==='incl').length})</option></select>`:''}
     <select id="ar-inv" class="inp" onchange="arFilterChange()"><option value="">계산서 전체</option><option value="none" ${arF.inv==='none'?'selected':''}>미발행</option><option value="part" ${arF.inv==='part'?'selected':''}>일부 발행</option><option value="full" ${arF.inv==='full'?'selected':''}>전액 발행</option></select>
     <select id="ar-aud" class="inp" onchange="arFilterChange()"><option value="">담당 전체</option>${auds.map(m=>`<option value="${m.id}" ${arF.aud===m.id?'selected':''}>${esc(m.name||loginId(m))}</option>`).join('')}</select>
     <input id="ar-q" class="inp" placeholder="현장명 · 지역 검색" value="${esc(arF.qRaw!=null?arF.qRaw:arF.q)}" oninput="arFilterChange(event)" style="min-width:200px"><button class="b line" onclick="arResetFilters()">초기화</button><span style="flex:1"></span>${bizOn()?`<button class="b line" onclick="openPartners()">거래처 명부</button><button class="b line" onclick="openBizPanel()">경영지원 연동${RITEMS.some(i=>i.biz_push==='error')?' <span class="pill red" style="font-size:10px;padding:1px 6px">오류</span>':''}</button>`:''}<button class="b line" onclick="exportArExcel()">엑셀 내보내기</button></div>`;
@@ -2786,7 +2794,7 @@ function renderArDetail(){ const box=$('arDetail'); const c=SCONTRACTS.find(x=>x
   const notes=RNOTES.filter(n=>n.site_contract_id===c.id);
   box.innerHTML=mHead(`${esc(a.name)} <span class="pill" style="background:${mg[3]}1a;color:${mg[3]}">${esc(mg[1])}</span> <span class="pill gray">${esc(scShort(c))}</span>`)+`
     <div class="pj-sub" style="margin:-6px 0 12px">담당 ${esc(siteMgrName(a)||'미배정')} · 계약일 ${esc(String(c.contract_date||'-').slice(0,10))} · 지급 비율 ${pr.mid>0?`${pr.down}/${pr.mid}/${pr.final}`:`${pr.down}/${pr.final}`} · ${arPartnerInline(c)}<span class="link" onclick="closeModal();openProj('${a.id}','${c.id}')">현장 상세 열기 ›</span></div>
-    <div class="ar-kv"><div><span>계약금액 (VAT 포함)</span><b>${fee!=null?fee.toLocaleString():'-'}</b></div><div><span>세금계산서 발행</span><b>${items.filter(i=>i.invoice_at).reduce((s,i)=>s+(+i.invoice_amount||arItemAmount(c,i)),0).toLocaleString()}</b></div><div><span>입금</span><b class="${paid?'green':'mut'}">${paid.toLocaleString()}</b></div><div><span>미수금</span><b class="${out>0?'red':'green'}">${out==null?'-':out.toLocaleString()}</b></div></div>
+    <div class="ar-kv"><div><span>계약서 금액 ${PHASEB_OK.vatmode?`<select class="inp" style="padding:1px 4px;font-size:11px;height:auto" onclick="event.stopPropagation()" onchange="arSetVat('${c.id}',this.value)"><option value="excl" ${cVat(c)==='excl'?'selected':''}>VAT 별도</option><option value="incl" ${cVat(c)==='incl'?'selected':''}>VAT 포함</option></select>`:''}</span><b>${c.contract_amount!=null?(+c.contract_amount).toLocaleString():'-'}</b>${cVat(c)==='excl'&&fee!=null?`<div style="font-size:11px;color:var(--mut)">청구 합계 ${fee.toLocaleString()} (VAT 포함)</div>`:''}</div><div><span>세금계산서 발행</span><b>${items.filter(i=>i.invoice_at).reduce((s,i)=>s+(+i.invoice_amount||arItemAmount(c,i)),0).toLocaleString()}</b></div><div><span>입금</span><b class="${paid?'green':'mut'}">${paid.toLocaleString()}</b></div><div><span>미수금</span><b class="${out>0?'red':'green'}">${out==null?'-':out.toLocaleString()}</b></div></div>
     <div class="ar-items">${items.map(card).join('')}</div>
     <div class="ar-sec"><div class="ar-sh"><b>처리 상태 · 다음 할 일</b><span><select class="inp" style="padding:5px 8px" onchange="arSetStatus('${c.id}',this.value)"><option value="">자동 (${AR_STATUS_LBL[st]})</option>${AR_STATUS.filter(([k])=>k!=='paid').map(([k,l])=>`<option value="${k}" ${c.ar_status===k?'selected':''}>${l}</option>`).join('')}</select></span></div>
       <div style="font-size:12.5px"><b>다음 할 일</b> ${c.ar_next?esc(c.ar_next):'<span class="mut">없음</span>'}${c.ar_next_due?` <span class="mut">· 기한 ${esc(String(c.ar_next_due).slice(0,10))}</span>`:''} <span class="link" onclick="arSetNext('${c.id}')">수정</span>${c.ar_status==='hold'?`<div class="mut" style="margin-top:4px">보류 재확인 ${esc(c.ar_hold_until||'-')} · ${esc(c.ar_hold_reason||'')}</div>`:''}</div>
@@ -2798,7 +2806,7 @@ function renderArDetail(){ const box=$('arDetail'); const c=SCONTRACTS.find(x=>x
 }
 function exportArExcel(){ if(typeof XLSX==='undefined'){alert('엑셀 모듈을 불러오지 못했어요. 새로고침 후 다시 시도해 주세요.');return;}
   const rows=arRows(); const wb=XLSX.utils.book_new(); const add=(n,l)=>{ const ws=XLSX.utils.json_to_sheet(l.length?l:[{'':'해당 없음'}]); XLSX.utils.book_append_sheet(wb,ws,n); };
-  const base=r=>({현장:r.a.name,지역:r.a.region||'',계약건:scShort(r.c),단계:stageMeta(r.c.stage)[1],계약금액:r.fee,입금:r.paid,미수금:r.out,처리상태:AR_STATUS_LBL[r.status],계산서:{none:'미발행',part:'일부 발행',full:'전액 발행'}[r.inv],다음할일:r.c.ar_next||'',기한:r.c.ar_next_due||'',경영지원확인:r.c.fin_checked_at?String(r.c.fin_checked_at).slice(0,10):'',운영완료:r.c.ops_done_at?String(r.c.ops_done_at).slice(0,10):'',담당:siteMgrName(r.a)});
+  const base=r=>({현장:r.a.name,지역:r.a.region||'',계약건:scShort(r.c),단계:stageMeta(r.c.stage)[1],계약서금액:numN(r.c.contract_amount),금액기준:cVat(r.c)==='incl'?'VAT 포함':'VAT 별도',청구합계_VAT포함:r.fee,입금:r.paid,미수금:r.out,처리상태:AR_STATUS_LBL[r.status],계산서:{none:'미발행',part:'일부 발행',full:'전액 발행'}[r.inv],다음할일:r.c.ar_next||'',기한:r.c.ar_next_due||'',경영지원확인:r.c.fin_checked_at?String(r.c.fin_checked_at).slice(0,10):'',운영완료:r.c.ops_done_at?String(r.c.ops_done_at).slice(0,10):'',담당:siteMgrName(r.a)});
   const byName=(x,y)=>String(x.현장).localeCompare(String(y.현장),'ko');
   add('미수 현장', rows.filter(r=>r.status!=='paid').map(base).sort((x,y)=>(y.미수금||0)-(x.미수금||0)));
   add('진행중', rows.filter(r=>r.grp==='live').map(base).sort(byName)); add('준공처리', rows.filter(r=>r.grp==='closing').map(base).sort(byName)); add('준공', rows.filter(r=>r.grp==='done').map(base).sort(byName));
@@ -2853,9 +2861,10 @@ async function deletePartner(id){ if(!confirm('이 거래처를 삭제할까요?
 async function openPartnerCert(id){ const p=partnerOf(id); if(!p||!p.biz_cert_path)return; const {data,error}=await sb.storage.from('partner-docs').createSignedUrl(p.biz_cert_path,300); if(error||!data){ alert('파일을 여는 중 오류가 났어요'); return; } window.open(data.signedUrl,'_blank','noopener'); }
 function arPartnerInline(c){ if(!bizOn())return ''; const p=partnerOf(c.partner_id); return `거래처 ${p?`<span class="link" onclick="closeModal();openPartnerEdit('${p.id}')">${esc(p.name)}</span>`:'<span class="link" style="color:var(--red)" onclick="closeModal();openContractEdit(\''+c.id+'\')">미지정</span>'}${c.biz_sync?' <span class="pill blue" style="font-size:10px;padding:1px 6px">경영지원 연동</span>':''} · `; }
 // ── 청구 요청 (구분 선택 · 묶음 발행) ──
-function arVatTxt(c,gross){ const sup=Math.round(gross/1.1); return gross.toLocaleString()+'원 <small style="color:var(--mut)">(공급가 '+sup.toLocaleString()+' + VAT '+(gross-sup).toLocaleString()+')</small>'; }
-function arKindOptions(c,i){ const items=arItems(c.id); const other=k=>items.find(x=>x.kind===k&&x.id!==i.id&&arItemAmount(c,x)>0&&!x.request_at&&!arItemDone(c,x)); const opts=[[i.kind,BIZ_PHASE_LBL[i.kind]+' '+arVatTxt(c,arItemAmount(c,i))]];
-  const pair=i.kind==='down'?other('final'):(i.kind==='final'?other('down'):null); if(pair)opts.push(['downAndFinal','계약금+잔금 한 번에 '+arVatTxt(c,arItemAmount(c,i)+arItemAmount(c,pair))+' · 세금계산서 1장']); return opts; }
+async function arSetVat(cid,v){ const c=SCONTRACTS.find(x=>x.id===cid); if(!c)return; const vm=v==='incl'?'incl':'excl'; if(cVat(c)===vm)return; const {error}=await sb.from('site_contracts').update({vat_mode:vm,updated_at:new Date().toISOString()}).eq('id',cid); if(error){ alert('저장 실패: '+error.message); return; } c.vat_mode=vm; arAfter(); }
+function arVatTxt(c,gross,sup){ if(sup==null)sup=Math.round(gross/1.1); return gross.toLocaleString()+'원 <small style="color:var(--mut)">(공급가 '+sup.toLocaleString()+' + VAT '+(gross-sup).toLocaleString()+')</small>'; }
+function arKindOptions(c,i){ const items=arItems(c.id); const other=k=>items.find(x=>x.kind===k&&x.id!==i.id&&arItemAmount(c,x)>0&&!x.request_at&&!arItemDone(c,x)); const opts=[[i.kind,BIZ_PHASE_LBL[i.kind]+' '+arVatTxt(c,arItemAmount(c,i),arItemSupply(c,i))]];
+  const pair=i.kind==='down'?other('final'):(i.kind==='final'?other('down'):null); if(pair)opts.push(['downAndFinal','계약금+잔금 한 번에 '+arVatTxt(c,arItemAmount(c,i)+arItemAmount(c,pair),arItemSupply(c,i)+arItemSupply(c,pair))+' · 세금계산서 1장']); return opts; }
 async function arqVatChange(itemId,v){ const i=RITEMS.find(x=>x.id===itemId); const c=i&&SCONTRACTS.find(x=>x.id===i.site_contract_id); if(!c)return; const vm=v==='incl'?'incl':'excl'; const {error}=await sb.from('site_contracts').update({vat_mode:vm,updated_at:new Date().toISOString()}).eq('id',c.id); if(error){ alert('저장 실패: '+error.message); return; } c.vat_mode=vm; openArRequest(itemId); }
 function bizExistingReq(c,i){ if(!c||!c.biz_contract_id)return null; const b=BIZC.find(x=>x.id===c.biz_contract_id); const ph=b&&b.phases&&b.phases[{down:'downPayment',mid:'interimPayment',final:'finalPayment'}[i.kind]]; return (ph&&ph.invoiceId)||i.biz_request_id||null; }
 // 청구 요청 모달의 첨부 칸 — 계약서는 공사관리 계약서 카드와 같은 저장소(contracts)를 쓰므로 여기서 올리면 현장 상세에도 그대로 보임
@@ -3596,7 +3605,7 @@ async function deleteSiteNote(id){
 // 감리비 = 계약금액 (계약금액이 있으면 그걸, 없으면 예전 감리비 칸) · 미수금 = 감리비 − 수금액
 function aptFeeLegacy(a){ return (a&&a.contract_amount!=null)?a.contract_amount:((a&&a.supervision_fee!=null)?a.supervision_fee:null); }
 // 계약 건이 있으면: 선택한 건(a._c)의 금액 / 현장 전체 → 모든 건 합계. 없으면 기존 칸
-function aptFee(a){ if(a&&scOn()&&aptContracts(a.id).length){ if(a._c)return cGross(a._c,numN(a._c.contract_amount)); const cs=aptContracts(a.id).filter(c=>c.contract_amount!=null); return cs.length?cs.reduce((s,c)=>s+(cGross(c,+c.contract_amount||0)),0):null; } return aptFeeLegacy(a); }
+function aptFee(a){ if(a&&scOn()&&aptContracts(a.id).length){ if(a._c)return cGrossTotal(a._c); const cs=aptContracts(a.id).filter(c=>c.contract_amount!=null); return cs.length?cs.reduce((s,c)=>s+(cGrossTotal(c)||0),0):null; } return aptFeeLegacy(a); }
 function aptReceived(a){ if(a&&scOn()&&aptContracts(a.id).length){ if(a._c)return numN(a._c.received_amount); const cs=aptContracts(a.id).filter(c=>c.received_amount!=null); return cs.length?cs.reduce((s,c)=>s+(+c.received_amount||0),0):null; } return numN(a&&a.received_amount); }
 function aptOutstanding(a){ const f=aptFee(a); return f==null?null:(f-(aptReceived(a)||0)); }
 // 지급 비율(계약금/중도금/잔금 %) — control_sites.data.payRatio (콘솔 전용). 기본 50/0/50

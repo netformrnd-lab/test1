@@ -24,7 +24,7 @@
 
 ## 금액 기준
 
-계약 건의 `vat_mode` 가 `excl`(공급가 · 계약서 금액)이면 항목 금액·그쪽 계약 phase 금액·발행 요청 합계는 ×1.1 한 VAT 포함 금액으로, 요청 문서의 공급가는 항목 공급가 합으로 계산합니다. `incl` 이면 계약금액을 그대로 합계로 보고 공급가 = 합계/1.1. (`backend/migration-vat-mode.sql`)
+계약 건의 `vat_mode` 기본은 `excl`(계약서 금액 = 공급가). 공급가를 지급 비율로 나눈 뒤 항목마다 VAT = round(공급가×0.1) 로 합계를 만들고(경영지원팀 '부가세 별도' 계산과 동일), 요청 문서에는 공급가 합·세액 = round(공급가×0.1)·`vatMode: "exclude"` 를 넣습니다. `incl` 로 표시된 특이 계약만 계약금액을 합계로 보고 공급가 = 합계/1.1, `vatMode: "include"`. (`backend/migration-vat-mode.sql`, `backend/data-fix-vat-basis-2026-12-15.sql`)
 
 ## 배포 순서
 

@@ -34,7 +34,7 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   await pg.evaluate((cid)=>openContractEdit(cid),cid); await pg.waitForTimeout(80)
   const m3=await pg.evaluate(()=>({sel:!!document.getElementById('sc-partner'),opts:[...document.querySelectorAll('#sc-partner option')].map(o=>o.textContent),chk:!!document.getElementById('sc-bizsync')}))
   ok(m3.sel&&m3.chk&&m3.opts.some(o=>/한빛건설/.test(o)),'계약 건 수정 모달: 거래처 select(명부 반영) + 연동 체크박스')
-  const mv=await pg.evaluate(()=>({sel:!!document.getElementById('sc-vat'),v:(document.getElementById('sc-vat')||{}).value})); ok(mv.sel&&mv.v==='incl','계약 건 수정 모달: 금액 기준 선택(기존 건은 VAT 포함으로 표시)')
+  const mv=await pg.evaluate(()=>({sel:!!document.getElementById('sc-vat'),v:(document.getElementById('sc-vat')||{}).value})); ok(mv.sel&&mv.v==='excl','계약 건 수정 모달: 금액 기준 선택(기본 = 계약서 금액 VAT 별도)')
   await pg.selectOption('#sc-vat','excl')
   // 연동 체크만 하고 거래처 없음 → 막힘
   await pg.check('#sc-bizsync'); await pg.selectOption('#sc-partner',{index:1}); await pg.evaluate((cid)=>submitContractEdit(cid),cid); await pg.waitForTimeout(100)
@@ -144,6 +144,23 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   await pg.evaluate(()=>openPartners()); await pg.waitForTimeout(60)
   const q14=await pg.evaluate(()=>{ const e0=document.getElementById('pt-q'); e0.value='한빛'; e0.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); return {same:document.getElementById('pt-q')===e0,rows:document.querySelectorAll('#pt-tbl tr').length,txt:document.querySelector('#pt-tbl').textContent} })
   ok(q14.same&&q14.rows===1&&/한빛건설/.test(q14.txt),'거래처 명부 검색: 입력창 유지 · 표만 갱신')
+  await pg.evaluate(()=>closeModal())
+  // 12) VAT 기준 재정비: 기본 VAT 별도 · 목록에 계약서 금액+합계 · VAT 포함 특이 배지·필터 · 상세에서 기준 변경 · 전액 입금이면 미수 0
+  const v1=await pg.evaluate(async()=>{ closeModal(); const cs=SCONTRACTS.slice(0,3); cs[0].contract_amount=3500000; cs[0].vat_mode=undefined; cs[1].contract_amount=2200000; cs[1].vat_mode='incl';
+    const its=arItems(cs[0].id); its.forEach(i=>{ i.amount_override=null; i.paid_amount=arItemAmount(cs[0],i); i.status='paid'; });
+    go('receivables'); arResetFilters(); renderReceivables();
+    const row=n=>[...document.querySelectorAll('.ar-table tbody tr')].find(t=>t.querySelector('.pj-name').textContent===n);
+    const r1=row(arAptOf(cs[1]).name); const inAll=!!row(arAptOf(cs[0]).name)&&[...document.querySelectorAll('.ar-table tbody tr')].some(t=>t.getAttribute('onclick')===`openArDetail('${cs[0].id}')`);
+    setArTab('paid'); const r0=[...document.querySelectorAll('.ar-table tbody tr')].find(t=>t.getAttribute('onclick')===`openArDetail('${cs[0].id}')`); const paidTab=!!r0;
+    return {fee0:arFee(cs[0]),out0:arOut(cs[0]),items0:arItems(cs[0].id).map(i=>[i.kind,arItemSupply(cs[0],i),arItemAmount(cs[0],i)]),cell0:r0&&r0.querySelectorAll('td')[1].textContent.replace(/\s+/g,' ').trim(),cell1:r1&&r1.querySelectorAll('td')[1].textContent.replace(/\s+/g,' ').trim(),inAll,paidTab,fee1:arFee(cs[1]),vatOpts:[...document.querySelectorAll('#ar-vat option')].map(o=>o.textContent),ids:[cs[0].id,cs[1].id]} })
+  console.log('  VAT:',JSON.stringify(v1).slice(0,400))
+  ok(v1.fee0===3850000&&v1.out0===0&&v1.items0.every(x=>x[2]===x[1]+Math.round(x[1]*0.1)),'기본 VAT 별도: 계약서 3,500,000 → 합계 3,850,000 · 항목마다 공급가+VAT · 전액 입금이면 미수 0')
+  ok(!v1.inAll&&v1.paidTab&&/^3,500,000\s*합계 3,850,000$/.test(v1.cell0)&&/2,200,000 VAT 포함/.test(v1.cell1)&&v1.fee1===2200000,'완납 건은 전체 탭에서 빠지고 입금 완료 탭으로 · 계약금액 칸 = 계약서 금액 + 합계 · VAT 포함 특이 계약은 배지')
+  ok(v1.vatOpts.length===3&&/VAT 포함 \(특이 계약 1\)/.test(v1.vatOpts[2]),'금액 기준 필터: 전체 / VAT 별도 / VAT 포함(특이 계약 수)')
+  const v2=await pg.evaluate(()=>{ setArTab('all'); document.getElementById('ar-vat').value='incl'; arFilterChange(); return [...document.querySelectorAll('.ar-table tbody tr .pj-name')].map(e=>e.textContent) })
+  ok(v2.length===1,'VAT 포함 필터 → 특이 계약만 표시')
+  const v3=await pg.evaluate(async(cid)=>{ arResetFilters(); openArDetail(cid); const before=document.querySelector('#arDetail .ar-kv').textContent.replace(/\s+/g,' '); window.__calls.length=0; await arSetVat(cid,'excl'); const c=SCONTRACTS.find(x=>x.id===cid); return {before,vm:c.vat_mode,fee:arFee(c),up:window.__calls.filter(x=>x.table==='site_contracts'&&x.op==='update').map(x=>x.payload.vat_mode)} },v1.ids[1])
+  ok(/계약서 금액/.test(v3.before)&&v3.vm==='excl'&&v3.fee===2420000&&v3.up[0]==='excl','상세에서 금액 기준 변경 → 저장 · 합계 재계산')
   await pg.evaluate(()=>closeModal())
   // 10) 대조 기능
   await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[

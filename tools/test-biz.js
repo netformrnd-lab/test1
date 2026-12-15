@@ -162,6 +162,20 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   const v3=await pg.evaluate(async(cid)=>{ arResetFilters(); openArDetail(cid); const before=document.querySelector('#arDetail .ar-kv').textContent.replace(/\s+/g,' '); window.__calls.length=0; await arSetVat(cid,'excl'); const c=SCONTRACTS.find(x=>x.id===cid); return {before,vm:c.vat_mode,fee:arFee(c),up:window.__calls.filter(x=>x.table==='site_contracts'&&x.op==='update').map(x=>x.payload.vat_mode)} },v1.ids[1])
   ok(/계약서 금액/.test(v3.before)&&v3.vm==='excl'&&v3.fee===2420000&&v3.up[0]==='excl','상세에서 금액 기준 변경 → 저장 · 합계 재계산')
   await pg.evaluate(()=>closeModal())
+  // 13) 전송 대기 요청: 지금 보내기(함수 즉시 호출) · 요청 취소(묶음 포함) · 이미 올라간 요청은 취소 막음
+  const t13=await pg.evaluate(async()=>{ closeModal(); const c=SCONTRACTS.find(x=>arItems(x.id).length>=2&&x.biz_sync); const its=arItems(c.id); const g='gT'+Date.now();
+    its.forEach(i=>{ Object.assign(i,{request_at:'2026-12-14',request_kind:'downAndFinal',biz_group:g,biz_push:'pending',biz_request_id:null,biz_request_no:null,paid_amount:null,status:'open',amount_override:null}) });
+    openArDetail(c.id); const btns=[...document.querySelectorAll('#arDetail button')].map(b=>b.textContent);
+    window.__alerts=[]; window.__invoked=null; window.__invokeData={ok:true,summary:'요청 전송 0'}; await bizPushNow(its[0].id); const inv=window.__invoked&&window.__invoked[0]; const pendAlert=(window.__alerts||[]).some(a=>/아직 전송 대기/.test(a));
+    window.__calls.length=0; await arCancelRequest(its[0].id); const after=arItems(c.id).map(i=>[i.request_at,i.biz_push,i.biz_group]); const ups=window.__calls.filter(x=>x.table==='receivable_items'&&x.op==='update').length;
+    its[0].request_at='2026-12-14'; its[0].biz_request_id='R9'; its[0].biz_request_no='TIR-26-0099'; window.__alerts=[]; await arCancelRequest(its[0].id); const blocked=(window.__alerts||[]).some(a=>/이미 경영지원팀 시스템에 올라간/.test(a))&&its[0].request_at==='2026-12-14';
+    its[0].biz_request_id=null; its[0].request_at=null; closeModal();
+    return {btns,inv,pendAlert,after,ups,blocked} })
+  console.log('  t13:',JSON.stringify(t13).slice(0,300))
+  ok(t13.btns.includes('지금 보내기')&&t13.btns.includes('요청 취소')&&t13.btns.some(b=>/취소·다시 요청/.test(b)),'전송 대기 항목: 지금 보내기 · 요청 취소 · 취소·다시 요청 버튼')
+  ok(t13.inv==='biz-sync'&&t13.pendAlert,'지금 보내기 → biz-sync 즉시 호출 · 그래도 대기면 이유 안내')
+  ok(t13.ups===2&&t13.after.every(x=>x[0]==null&&x[1]==null&&x[2]==null),'요청 취소 → 묶음 두 항목 모두 요청일·전송 대기 해제')
+  ok(t13.blocked,'이미 올라간 요청은 취소 막고 경영지원팀에 요청하라고 안내')
   // 10) 대조 기능
   await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[
     {site:'대전 파밀리에아파트',contract_id:'x1',seq:1,stage:'공사중',contract_amount:12000000,biz_sync:true,linked:true,match:'linked',their:{id:'B1',complex:'대전 파밀리에',name:'외벽 감리',client:'(주)가나건설',total:12000000},ours:[{kind:'down',amount:6000000,invoice_at:'2026-11-26',paid_amount:null},{kind:'final',amount:6000000}],theirs:[{phase:'downPayment',kinds:['down'],amount:6000000,requestNo:'TIR-26-0003',status:'발행완료',issueDate:'2026-11-26',total:6000000,depSum:6000000,depDate:'2026-11-28'},{phase:'finalPayment',kinds:['final'],amount:6000000}]},

@@ -2781,7 +2781,7 @@ function renderArDetail(){ const box=$('arDetail'); const c=SCONTRACTS.find(x=>x
     const row=(ok,lbl,team,right,act)=>`<div class="ar-st"><span class="ar-cb ${ok?'on':''}">${ok?'✓':''}</span><span class="l">${lbl} <span class="ar-tag ${team}">${team==='ops'?'운영':'경영'}</span></span><span class="r">${right||''}</span>${act||''}</div>`;
     if(amt<=0&&i.amount_override==null) return `<div class="ar-item off"><div class="t">${AR_KIND_LBL[i.kind]} <span>-</span></div><div class="mut" style="font-size:12px">지급 비율에 없음 <span class="link" onclick="arSetAmount('${i.id}')">금액 직접 지정</span></div></div>`;
     return `<div class="ar-item ${done?'done':''}"><div class="t">${AR_KIND_LBL[i.kind]}${i.request_kind==='downAndFinal'?' <span class="pill gray" style="font-size:10px;padding:1px 6px" title="계약금+잔금 한 번에 청구">묶음</span>':''} <span class="link" title="금액 수정" onclick="arSetAmount('${i.id}')">${amt.toLocaleString()}</span>${done?'<span class="pill ok" style="margin-left:6px">입금 완료</span>':(al&&al.overdue?`<span class="pill ${AR_STEP_CLS[al.step]}" style="margin-left:6px">${esc(AR_STEP_LBL[al.step])}</span>`:'')}</div>
-      ${row(!!i.request_at,'청구 요청','ops',base?`<span class="link" onclick="arSetDate('${i.id}','request_at')">${esc(base)}</span>`:'',!i.request_at?`<button class="b blue sm" onclick="openArRequest('${i.id}')">청구 요청</button>`:'')}${who(i.request_by)}
+      ${row(!!i.request_at,'청구 요청','ops',base?`<span class="link" onclick="arSetDate('${i.id}','request_at')">${esc(base)}</span>`:'',!i.request_at?`<button class="b blue sm" onclick="openArRequest('${i.id}')">청구 요청</button>`:(!i.biz_request_id?`<button class="b line sm" onclick="arCancelRequest('${i.id}')" title="청구 요청을 되돌리고 다시 요청">취소·다시 요청</button>`:''))}${who(i.request_by)}
       ${arBizRow(c,i,row)}
       ${row(!!i.invoice_at,'세금계산서 발행','fin',i.invoice_at?`${esc(String(i.invoice_at).slice(0,10))}${i.invoice_amount!=null?' · '+(+i.invoice_amount).toLocaleString():''}`:'',`<button class="b line sm" onclick="arInvoice('${i.id}')">${i.invoice_at?'수정':'발행 입력'}</button>`)}${who(i.invoice_by)}
       ${base?row(!!i.check1_at,'1차 입금 확인 (D+'+AR_RULE.check1+' · '+addDays(base,AR_RULE.check1).slice(5)+')','ops',i.check1_at?(i.check1_result==='paid'?'입금':'<b style="color:var(--red)">미입금</b>'):'',(!i.check1_at&&!done)?`<button class="b line sm" onclick="arCheck('${i.id}','check1','unpaid')">미입금</button>`:'')+who(i.check1_by,i.check1_at):''}
@@ -2915,10 +2915,32 @@ async function submitArRequest(itemId){ const i=RITEMS.find(x=>x.id===itemId); i
   if(sync&&p&&!p.biz_cert_path&&!p.biz_cert_sent_at&&!confirm('사업자등록증이 없어요. 경영지원팀 첫 요청에는 필요해요.\n그래도 요청을 보낼까요? (거래처 명부에서 올리면 다음 요청부터 첨부돼요)'))return;
   const targets=kind==='downAndFinal'?arItems(c.id).filter(x=>x.kind==='down'||x.kind==='final'):[i]; const group=kind==='downAndFinal'?('g'+Date.now().toString(36)):null;
   for(const t of targets){ const ok=await arUpdateItem(t.id,{request_at:d,request_by:arMe(),request_kind:kind,biz_group:group,request_memo:memo,check1_at:null,check1_result:null,check2_at:null,check2_result:null,mail_at:null,call_at:null,last_check_at:null,biz_push:sync?'pending':null,biz_push_at:null,biz_error:null}); if(!ok)return; }
-  closeModal(); arAfter(); }
+  closeModal(); arAfter(); if(sync)bizPushNow(itemId,false); }
 function arBizState(i){ if(!i)return null; if(i.biz_request_id)return {k:'req',l:(i.biz_request_status||'요청')+(i.biz_request_no?' · '+i.biz_request_no:''),cls:i.biz_request_status==='발행완료'?'ok':(/반려|취소|보류/.test(i.biz_request_status||'')?'red':'blue'),err:i.biz_reject_reason||null}; if(i.biz_push==='pending')return {k:'pending',l:'전송 대기 (10분 내)',cls:'gray'}; if(i.biz_push==='error')return {k:'error',l:'전송 오류',cls:'red',err:i.biz_error}; return null; }
-function arBizRow(c,i,row){ if(!bizOn()||!(c.biz_sync||i.biz_request_id))return ''; const s=arBizState(i); const ok=!!(s&&s.k==='req'&&i.biz_request_status==='발행완료'); return row(ok,'경영지원 시스템','fin',s?`<span class="pill ${s.cls}" style="font-size:10px;padding:1px 6px">${esc(s.l)}</span>${s.err?` <span style="color:var(--red)">${esc(s.err)}</span>`:''}`:'<span class="mut">청구 요청 시 자동 전송</span>',s&&s.k==='error'?`<button class="b line sm" onclick="arRetryPush('${i.id}')">다시 전송</button>`:''); }
-async function arRetryPush(itemId){ if(await arUpdateItem(itemId,{biz_push:'pending',biz_error:null}))arAfter(); }
+function arBizRow(c,i,row){ if(!bizOn()||!(c.biz_sync||i.biz_request_id))return ''; const s=arBizState(i); const ok=!!(s&&s.k==='req'&&i.biz_request_status==='발행완료');
+  const acts=s&&s.k==='pending'?`<button class="b blue sm" onclick="bizPushNow('${i.id}')">지금 보내기</button><button class="b line sm" onclick="arCancelRequest('${i.id}')">요청 취소</button>`
+    :(s&&s.k==='error'?`<button class="b line sm" onclick="arRetryPush('${i.id}')">다시 전송</button><button class="b line sm" onclick="arCancelRequest('${i.id}')">요청 취소</button>`:'');
+  return row(ok,'경영지원 시스템','fin',s?`<span class="pill ${s.cls}" style="font-size:10px;padding:1px 6px">${esc(s.l)}</span>${s.err?` <span style="color:var(--red)">${esc(s.err)}</span>`:''}`:'<span class="mut">청구 요청 시 자동 전송</span>',acts); }
+async function arRetryPush(itemId){ if(await arUpdateItem(itemId,{biz_push:'pending',biz_error:null})){ arAfter(); await bizPushNow(itemId); } }
+// 청구 요청 되돌리기 — 아직 경영지원팀에 올라가기 전(전송 대기·오류)이거나 연동을 안 쓰는 건만. 묶음(계약금+잔금)이면 같이 취소. 다시 '청구 요청'으로 고쳐서 보낼 수 있음
+async function arCancelRequest(itemId){ const i=RITEMS.find(x=>x.id===itemId); if(!i)return;
+  if(i.biz_request_id){ alert('이미 경영지원팀 시스템에 올라간 요청('+(i.biz_request_no||'')+')이에요.\n그쪽 요청은 여기서 지울 수 없으니 경영지원팀에 취소를 요청해 주세요.'); return; }
+  const grp=i.biz_group?RITEMS.filter(x=>x.biz_group===i.biz_group&&x.site_contract_id===i.site_contract_id):[i];
+  if(!confirm((grp.length>1?'계약금+잔금 묶음 요청을':'이 청구 요청을')+' 취소할까요?\n청구 요청일이 지워지고, 금액·거래처를 고친 뒤 다시 \'청구 요청\'을 누를 수 있어요.'))return;
+  const blank={request_at:null,request_by:null,request_kind:null,biz_group:null,request_memo:null,biz_push:null,biz_push_at:null,biz_error:null,check1_at:null,check1_by:null,check1_result:null,check2_at:null,check2_by:null,check2_result:null,mail_at:null,call_at:null,last_check_at:null};
+  for(const g of grp){ if(!(await arUpdateItem(g.id,blank)))return; } arAfter(); }
+// 전송 대기 항목을 지금 바로 경영지원팀 시스템으로 보냄(10분 주기를 기다리지 않음) — 결과를 화면에 바로 반영하고, 못 보냈으면 이유를 알려줌
+let BIZ_PUSHING=false;
+async function bizPushNow(itemId,quiet){ if(!bizOn()||BIZ_PUSHING)return; BIZ_PUSHING=true; let msg='';
+  try{ const {data,error}=await sb.functions.invoke('biz-sync',{body:{source:'console'}}); if(error)throw error; if(data&&data.ok===false)throw new Error(data.error||'실패'); msg=(data&&data.summary)||''; }
+  catch(e){ msg='__ERR__'+((e&&e.message)||e); }
+  finally{ BIZ_PUSHING=false; }
+  await bizReload(); arAfter();
+  const i=itemId?RITEMS.find(x=>x.id===itemId):null;
+  if(msg.startsWith('__ERR__')){ alert('경영지원팀 시스템으로 보내지 못했어요.\n'+msg.slice(7)+'\n\n· 함수(biz-sync) 배포와 비밀값(BIZ_SA_JSON) 등록을 확인해 주세요. 미수금 관리 → 경영지원 연동 → 동기화 기록에 자세한 이유가 남아요.'); return; }
+  if(i&&i.biz_push==='pending'){ const lg=BIZLOG.find(l=>l.ok===false); alert('아직 전송 대기예요.'+(lg?'\n최근 기록: '+lg.detail:'')+'\n미수금 관리 → 경영지원 연동 → 동기화 기록을 확인해 주세요.'); return; }
+  if(i&&i.biz_push==='error'&&!quiet){ alert('전송 오류: '+(i.biz_error||'')); return; }
+  if(i&&i.biz_request_no&&!quiet){ alert('경영지원팀 시스템에 올라갔어요 · '+i.biz_request_no); } }
 function arBizCell(items){ if(!bizOn())return ''; const s=items.map(arBizState).filter(Boolean); if(!s.length)return ''; const x=s.find(y=>y.k!=='req'&&y.cls==='red')||s[0]; return `<div class="pj-sub"><span class="pill ${x.cls}" style="font-size:10px;padding:1px 6px">경영지원 ${esc(x.l)}</span></div>`; }
 // ── 연동 패널 (현황 · 계약 연결 · 로그 · 지금 동기화) ──
 function bizNorm(s){ return String(s||'').replace(/^\[[^\]]*\]\s*/,'').replace(/\(주\)|주식회사|\(유\)|유한회사|아파트|APT|apt/g,'').replace(/[\s\-_·.,()]/g,'').toLowerCase(); }

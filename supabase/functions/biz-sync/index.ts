@@ -49,6 +49,10 @@ async function callerAllowed(req: Request): Promise<string | null> {
   const secret = Deno.env.get("BIZ_SYNC_SECRET");
   const given = req.headers.get("x-sync-secret");
   if (secret && given && given === secret) return "cron";
+  // pg_cron(biz-sync-cron.sql)은 DB vault 에 보관한 비밀값을 보냄 → 서비스 키로 DB에 맞는지 물어봄
+  if (given) {
+    try { const { data } = await createClient(SUPABASE_URL, SERVICE_KEY).rpc("biz_sync_check", { s: given }); if (data === true) return "cron"; } catch { /* 아래 관리자 확인으로 */ }
+  }
   try {
     const auth = req.headers.get("Authorization") || "";
     if (!auth) return null;

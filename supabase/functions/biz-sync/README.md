@@ -45,7 +45,7 @@
    | `BIZ_JANDI` | (선택) `0` 이면 잔디 알림 끔. 기본은 자동 요청 생성 때 그쪽 잔디 토픽으로 사람이 요청할 때와 같은 알림(웹훅 주소는 그쪽 설정 appSettings/jandi 를 그대로 읽음). |
 
 4. **첫 점검**: 콘솔 → 미수금 관리 → "경영지원 연동" → **지금 동기화**. 로그에 "그쪽 계약 N건 읽음"이 보이면 읽기 연결 완료.
-5. **10분 주기**: `backend/migration-biz-sync.sql` 8) 의 pg_cron 블록을 실행(Extensions 에서 pg_cron · pg_net 켜기, vault 에 비밀값 저장).
+5. **10분 주기**: `backend/biz-sync-cron.sql` 을 고칠 곳 없이 그대로 실행(pg_cron·pg_net 확장 생성, 비밀값을 DB가 만들어 vault 에 보관, 함수는 `public.biz_sync_check` 로 확인). 함수 설정에서 Verify JWT 는 끕니다(함수가 관리자 로그인 또는 비밀값을 스스로 확인).
 
 ## 콘솔에서 쓰는 법
 

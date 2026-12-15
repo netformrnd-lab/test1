@@ -15,7 +15,7 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
     window.__prompts=[]; window.prompt=(q,d)=>{ window.__prompts.push(q); return d }; window.confirm=()=>true; window.alert=(m)=>{ (window.__alerts=window.__alerts||[]).push(m) } })
   await pg.goto('file://'+HTML,{waitUntil:'load'}); await pg.waitForTimeout(300)
   const mock=makeMock(); const stagesSrc=fs.readFileSync(path.resolve(__dirname,'../app/js/stages.js'),'utf8')
-  await pg.evaluate(({mock,stagesSrc})=>{ if(!window.STAGE_SETS){try{eval(stagesSrc)}catch(e){}} Object.assign(window,mock); Object.keys(mock).forEach(k=>{try{eval(k+'=window["'+k+'"]')}catch(e){}}); PHASEB_OK={sales:true,roadmap:true,docs:true,csites:true,scontracts:true,receivables:true,partners:true}; SCONTRACTS=[]; RITEMS=[]; RNOTES=[]; PARTNERS=[]; BIZC=[{id:'B1',complex_name:'대전 파밀리에',contract_name:'외벽 감리',client_name:'(주)가나건설',total_amount:3300000,phases:{}},{id:'B2',complex_name:'아무단지',contract_name:'x',client_name:'y',total_amount:1}]; BIZLOG=[{at:'2026-11-25T01:00:00Z',direction:'info',action:'run',detail:'그쪽 계약 2건 읽음',ok:true}]; document.getElementById('login').style.display='none'; document.getElementById('app').style.display='' },{mock,stagesSrc})
+  await pg.evaluate(({mock,stagesSrc})=>{ if(!window.STAGE_SETS){try{eval(stagesSrc)}catch(e){}} Object.assign(window,mock); Object.keys(mock).forEach(k=>{try{eval(k+'=window["'+k+'"]')}catch(e){}}); PHASEB_OK={sales:true,roadmap:true,docs:true,csites:true,scontracts:true,receivables:true,partners:true,vatmode:true}; SCONTRACTS=[]; RITEMS=[]; RNOTES=[]; PARTNERS=[]; BIZC=[{id:'B1',complex_name:'대전 파밀리에',contract_name:'외벽 감리',client_name:'(주)가나건설',total_amount:3300000,phases:{}},{id:'B2',complex_name:'아무단지',contract_name:'x',client_name:'y',total_amount:1}]; BIZLOG=[{at:'2026-11-25T01:00:00Z',direction:'info',action:'run',detail:'그쪽 계약 2건 읽음',ok:true}]; document.getElementById('login').style.display='none'; document.getElementById('app').style.display='' },{mock,stagesSrc})
   await pg.evaluate(async()=>{ await ensureContractsForApts(); await ensureReceivableItems(); renderAll(); go('receivables') }); await pg.waitForTimeout(150)
   // 1) 목록 툴바 버튼 · 레일 카드
   const r1=await pg.evaluate(()=>({btns:[...document.querySelectorAll('#arRoot .toolbar button')].map(b=>b.textContent.trim()),rail:!!document.querySelector('#arRoot .card h3')&&[...document.querySelectorAll('#arRoot .card h3')].some(h=>/경영지원팀 연동/.test(h.textContent))}))
@@ -34,10 +34,13 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   await pg.evaluate((cid)=>openContractEdit(cid),cid); await pg.waitForTimeout(80)
   const m3=await pg.evaluate(()=>({sel:!!document.getElementById('sc-partner'),opts:[...document.querySelectorAll('#sc-partner option')].map(o=>o.textContent),chk:!!document.getElementById('sc-bizsync')}))
   ok(m3.sel&&m3.chk&&m3.opts.some(o=>/한빛건설/.test(o)),'계약 건 수정 모달: 거래처 select(명부 반영) + 연동 체크박스')
+  const mv=await pg.evaluate(()=>({sel:!!document.getElementById('sc-vat'),v:(document.getElementById('sc-vat')||{}).value})); ok(mv.sel&&mv.v==='excl','계약 건 수정 모달: 금액 기준 선택(기본 = 계약서 금액 VAT 별도)')
+  await pg.selectOption('#sc-vat','excl')
   // 연동 체크만 하고 거래처 없음 → 막힘
   await pg.check('#sc-bizsync'); await pg.selectOption('#sc-partner',{index:1}); await pg.evaluate((cid)=>submitContractEdit(cid),cid); await pg.waitForTimeout(100)
   const m3c=await pg.evaluate((cid)=>{ const c=SCONTRACTS.find(x=>x.id===cid); return {pid:c.partner_id,sync:c.biz_sync,up:window.__calls.filter(x=>x.table==='site_contracts'&&x.op==='update').pop()} },cid)
-  ok(m3c.pid&&m3c.sync===true&&m3c.up&&m3c.up.payload.biz_sync===true&&m3c.up.payload.partner_id===m3c.pid,'거래처 + 연동 저장 → site_contracts.partner_id/biz_sync')
+  ok(m3c.pid&&m3c.sync===true&&m3c.up&&m3c.up.payload.biz_sync===true&&m3c.up.payload.partner_id===m3c.pid&&m3c.up.payload.vat_mode==='excl','거래처 + 연동 + 금액 기준 저장 → site_contracts.partner_id/biz_sync/vat_mode')
+  await pg.evaluate((cid)=>{ SCONTRACTS.find(x=>x.id===cid).vat_mode='incl' },cid)
   // 새 거래처 인라인 생성 (계약 추가 모달)
   await pg.evaluate(()=>openContractAdd('a3')); await pg.waitForTimeout(60)
   await pg.evaluate(()=>toggleNewPartner()); await pg.fill('#sc-pn-name','태전종합건설(주)'); await pg.fill('#sc-ca','2200000')
@@ -89,8 +92,8 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   ok(xl.includes('청구구분')&&xl.includes('경영지원요청번호')&&xl.includes('경영지원상태'),'엑셀 청구 항목 시트에 청구구분 · 경영지원 열')
   // 9) 간소화: 현장 추가 모달에 거래처·연동 칸, 청구 요청 모달에서 거래처·연동 지정
   await pg.evaluate(()=>{ closeModal(); openAptAdd() }); await pg.waitForTimeout(60)
-  const s9=await pg.evaluate(()=>({partner:!!document.getElementById('sc-partner'),sync:!!document.getElementById('sc-bizsync'),sf:!!document.getElementById('m-sf'),lbl:[...document.querySelectorAll('#modalBox label')].map(l=>l.textContent).join('|')}))
-  ok(s9.partner&&s9.sync&&!s9.sf&&/VAT 포함/.test(s9.lbl),'현장 추가 모달: 거래처·연동 칸 포함 · 감리비 칸 제거 · VAT 포함 안내')
+  const s9=await pg.evaluate(()=>({partner:!!document.getElementById('sc-partner'),sync:!!document.getElementById('sc-bizsync'),sf:!!document.getElementById('m-sf'),vat:(document.getElementById('m-vat')||{}).value,lbl:[...document.querySelectorAll('#modalBox label')].map(l=>l.textContent).join('|')}))
+  ok(s9.partner&&s9.sync&&!s9.sf&&/계약서대로/.test(s9.lbl)&&s9.vat==='excl','현장 추가 모달: 거래처·연동 칸 포함 · 감리비 칸 제거 · 금액 기준 기본 공급가(계약서대로)')
   const cid3=await pg.evaluate(()=>{ const c=aptContracts('a4')[0]; c.partner_id=null; c.biz_sync=false; const its=arItems(c.id); its.forEach(i=>{ i.request_at=null; i.paid_amount=null; i.status='open'; i.biz_push=null }); return c.id })
   const d9=await pg.evaluate((cid)=>arItems(cid).find(i=>i.kind==='down').id,cid3)
   await pg.evaluate((id)=>openArRequest(id),d9); await pg.waitForTimeout(60)
@@ -106,6 +109,13 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   const s9d=await pg.evaluate((cid)=>{ const c=SCONTRACTS.find(x=>x.id===cid); const i=arItems(cid).find(x=>x.kind==='down'); const calls=window.__calls.map(x=>x.table+'.'+x.op); return {pid:c.partner_id,sync:c.biz_sync,push:i.biz_push,order:calls.indexOf('site_contracts.update')<calls.indexOf('receivable_items.update')} },cid3)
   ok(s9d.pid&&s9d.sync===true&&s9d.push==='pending'&&s9d.order,'청구 요청에서 거래처·연동 저장(계약 건 먼저) → 전송 대기')
   // 9b) 청구 요청 모달 첨부: 계약서를 여기서 올리면 contracts 표(공사관리)에 저장
+  // 9a) 거래처 미선택 상태에서도 사업자등록증 입력란 · VAT 기준(공급가) 계약 건의 금액 표시
+  const cidN=await pg.evaluate(()=>{ const c=aptContracts('a7')[0]; c.biz_sync=true; c.partner_id=null; c.vat_mode='excl'; c.contract_amount=2000000; const i=arItems(c.id).find(x=>x.kind==='down'); i.request_at=null; i.paid_amount=null; i.status='open'; i.biz_request_id=null; i.amount_override=null; openArRequest(i.id); return c.id })
+  await pg.waitForTimeout(60)
+  const aN=await pg.evaluate((cid)=>{ const c=SCONTRACTS.find(x=>x.id===cid); return {cert:!!document.getElementById('arq-cert'),txt:document.querySelector('#modalBox').textContent.replace(/\s+/g,' '),fee:arFee(c),down:arItemAmount(c,arItems(cid).find(x=>x.kind==='down'))} },cidN)
+  ok(aN.cert&&/새로 만든 거래처에 저장/.test(aN.txt),'거래처를 아직 안 골라도 사업자등록증 파일 입력란이 보임')
+  ok(aN.fee===2200000&&aN.down===1100000&&/계약금액 합계 2,200,000원/.test(aN.txt)&&/계약서 공급가 2,000,000원/.test(aN.txt)&&/공급가 1,000,000 \+ VAT 100,000/.test(aN.txt),'공급가 기준 계약 건: 합계 ×1.1 · 항목 금액 1,100,000 · 모달에 공급가+VAT 표시')
+  await pg.evaluate(()=>closeModal())
   const cidA=await pg.evaluate(()=>{ const c=aptContracts('a6')[0]; c.biz_sync=true; c.partner_id=PARTNERS[0].id; const its=arItems(c.id); its.forEach(i=>{ i.request_at=null; i.paid_amount=null; i.status='open'; i.biz_push=null; i.biz_request_id=null }); return c.id })
   const dA=await pg.evaluate((cid)=>arItems(cid).find(i=>i.kind==='down').id,cidA)
   await pg.evaluate((id)=>openArRequest(id),dA); await pg.waitForTimeout(60)
@@ -117,6 +127,55 @@ let fails=0; const ok=(c,m)=>{ console.log((c?'✓ ':'✗ ')+m); if(!c)fails++ }
   ok(a2.f&&a2.f.name==='영통_감리계약서.pdf'&&a2.f.kind==='pdf'&&a2.f.apt==='a6'&&/^a6\//.test(a2.f.path)&&a2.push==='pending'&&a2.calls.includes('contracts.insert'),'모달에서 올린 계약서 → contracts 표에 공사관리와 같은 경로로 저장 → 요청 전송 대기')
   await pg.evaluate(()=>{ go('projects'); openProj('a6') }); await pg.waitForTimeout(120)
   const a3=await pg.evaluate(()=>document.querySelector('#projDetail').textContent.replace(/\s+/g,' ')); ok(/영통_감리계약서\.pdf/.test(a3),'현장 상세 계약서 카드에도 같은 파일이 보임')
+  // 11) 미수금 검색창: 글자를 쳐도 입력창이 유지되고(포커스·값), 한글 조합 중에는 화면을 다시 그리지 않음
+  await pg.evaluate(()=>{ closeModal(); go('receivables'); arResetFilters(); renderReceivables() }); await pg.waitForTimeout(80)
+  await pg.click('#ar-q'); await pg.type('#ar-q','대전'); await pg.waitForTimeout(120)
+  const q11=await pg.evaluate(()=>({val:document.getElementById('ar-q').value,focused:document.activeElement&&document.activeElement.id==='ar-q',rows:[...document.querySelectorAll('.ar-table tbody tr .pj-name')].map(e=>e.textContent)}))
+  console.log('  q11:',JSON.stringify(q11).slice(0,300))
+  ok(q11.val==='대전'&&q11.focused&&q11.rows.includes('대전 파밀리에아파트')&&!q11.rows.includes('가온12단지더하이스트'),'미수금 검색: 두 글자 입력 후에도 입력창 값·포커스 유지 · 목록이 걸러짐')
+  const q12=await pg.evaluate(()=>{ const e=document.getElementById('ar-q'); e.value='대전 파'; const before=e; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); const same=document.getElementById('ar-q')===before; e.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})); return {same,q:arF.q,val:document.getElementById('ar-q').value,rows:document.querySelectorAll('.ar-table tbody tr').length} })
+  console.log('  q12:',JSON.stringify(q12))
+  ok(q12.same&&q12.q==='대전 파'&&q12.val==='대전 파'&&q12.rows>=1,'한글 조합 중(isComposing)엔 화면 유지 · 조합 끝나면 검색 반영')
+  // 한 글자씩(조합 과정처럼) 바꿔도 입력창 요소가 교체되지 않고 값이 남는지: 태 → 태ㅇ → 태영
+  const q13=await pg.evaluate(()=>{ const e0=document.getElementById('ar-q'); const steps=['태','태ㅇ','태영']; const same=[]; for(const v of steps){ const e=document.getElementById('ar-q'); e.value=v; e.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); same.push(document.getElementById('ar-q')===e0); } return {same,val:document.getElementById('ar-q').value,q:arF.q,rows:[...document.querySelectorAll('.ar-table tbody tr .pj-name')].map(e=>e.textContent)} })
+  ok(q13.same.every(Boolean)&&q13.val==='태영'&&q13.q==='태영'&&q13.rows.length===1&&/태영데시앙/.test(q13.rows[0]),'조합 중 한 글자씩 바뀌어도 입력창 요소 유지 · 마지막 글자 안 지워짐 · 표만 갱신')
+  await pg.evaluate(()=>arResetFilters())
+  // 거래처 명부 검색도 표만 갱신
+  await pg.evaluate(()=>openPartners()); await pg.waitForTimeout(60)
+  const q14=await pg.evaluate(()=>{ const e0=document.getElementById('pt-q'); e0.value='한빛'; e0.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})); return {same:document.getElementById('pt-q')===e0,rows:document.querySelectorAll('#pt-tbl tr').length,txt:document.querySelector('#pt-tbl').textContent} })
+  ok(q14.same&&q14.rows===1&&/한빛건설/.test(q14.txt),'거래처 명부 검색: 입력창 유지 · 표만 갱신')
+  await pg.evaluate(()=>closeModal())
+  // 12) VAT 기준 재정비: 기본 VAT 별도 · 목록에 계약서 금액+합계 · VAT 포함 특이 배지·필터 · 상세에서 기준 변경 · 전액 입금이면 미수 0
+  const v1=await pg.evaluate(async()=>{ closeModal(); const cs=SCONTRACTS.slice(0,3); cs[0].contract_amount=3500000; cs[0].vat_mode=undefined; cs[1].contract_amount=2200000; cs[1].vat_mode='incl';
+    const its=arItems(cs[0].id); its.forEach(i=>{ i.amount_override=null; i.paid_amount=arItemAmount(cs[0],i); i.status='paid'; });
+    go('receivables'); arResetFilters(); renderReceivables();
+    const row=n=>[...document.querySelectorAll('.ar-table tbody tr')].find(t=>t.querySelector('.pj-name').textContent===n);
+    const r1=row(arAptOf(cs[1]).name); const inAll=!!row(arAptOf(cs[0]).name)&&[...document.querySelectorAll('.ar-table tbody tr')].some(t=>t.getAttribute('onclick')===`openArDetail('${cs[0].id}')`);
+    setArTab('paid'); const r0=[...document.querySelectorAll('.ar-table tbody tr')].find(t=>t.getAttribute('onclick')===`openArDetail('${cs[0].id}')`); const paidTab=!!r0;
+    return {fee0:arFee(cs[0]),out0:arOut(cs[0]),items0:arItems(cs[0].id).map(i=>[i.kind,arItemSupply(cs[0],i),arItemAmount(cs[0],i)]),cell0:r0&&r0.querySelectorAll('td')[1].textContent.replace(/\s+/g,' ').trim(),cell1:r1&&r1.querySelectorAll('td')[1].textContent.replace(/\s+/g,' ').trim(),inAll,paidTab,fee1:arFee(cs[1]),vatOpts:[...document.querySelectorAll('#ar-vat option')].map(o=>o.textContent),ids:[cs[0].id,cs[1].id]} })
+  console.log('  VAT:',JSON.stringify(v1).slice(0,400))
+  ok(v1.fee0===3850000&&v1.out0===0&&v1.items0.every(x=>x[2]===x[1]+Math.round(x[1]*0.1)),'기본 VAT 별도: 계약서 3,500,000 → 합계 3,850,000 · 항목마다 공급가+VAT · 전액 입금이면 미수 0')
+  ok(!v1.inAll&&v1.paidTab&&/^3,500,000\s*합계 3,850,000$/.test(v1.cell0)&&/2,200,000 VAT 포함/.test(v1.cell1)&&v1.fee1===2200000,'완납 건은 전체 탭에서 빠지고 입금 완료 탭으로 · 계약금액 칸 = 계약서 금액 + 합계 · VAT 포함 특이 계약은 배지')
+  ok(v1.vatOpts.length===3&&/VAT 포함 \(특이 계약 1\)/.test(v1.vatOpts[2]),'금액 기준 필터: 전체 / VAT 별도 / VAT 포함(특이 계약 수)')
+  const v2=await pg.evaluate(()=>{ setArTab('all'); document.getElementById('ar-vat').value='incl'; arFilterChange(); return [...document.querySelectorAll('.ar-table tbody tr .pj-name')].map(e=>e.textContent) })
+  ok(v2.length===1,'VAT 포함 필터 → 특이 계약만 표시')
+  const v3=await pg.evaluate(async(cid)=>{ arResetFilters(); openArDetail(cid); const before=document.querySelector('#arDetail .ar-kv').textContent.replace(/\s+/g,' '); window.__calls.length=0; await arSetVat(cid,'excl'); const c=SCONTRACTS.find(x=>x.id===cid); return {before,vm:c.vat_mode,fee:arFee(c),up:window.__calls.filter(x=>x.table==='site_contracts'&&x.op==='update').map(x=>x.payload.vat_mode)} },v1.ids[1])
+  ok(/계약서 금액/.test(v3.before)&&v3.vm==='excl'&&v3.fee===2420000&&v3.up[0]==='excl','상세에서 금액 기준 변경 → 저장 · 합계 재계산')
+  await pg.evaluate(()=>closeModal())
+  // 13) 전송 대기 요청: 지금 보내기(함수 즉시 호출) · 요청 취소(묶음 포함) · 이미 올라간 요청은 취소 막음
+  const t13=await pg.evaluate(async()=>{ closeModal(); const c=SCONTRACTS.find(x=>arItems(x.id).length>=2&&x.biz_sync); const its=arItems(c.id); const g='gT'+Date.now();
+    its.forEach(i=>{ Object.assign(i,{request_at:'2026-12-14',request_kind:'downAndFinal',biz_group:g,biz_push:'pending',biz_request_id:null,biz_request_no:null,paid_amount:null,status:'open',amount_override:null}) });
+    openArDetail(c.id); const btns=[...document.querySelectorAll('#arDetail button')].map(b=>b.textContent);
+    window.__alerts=[]; window.__invoked=null; window.__invokeData={ok:true,summary:'요청 전송 0'}; await bizPushNow(its[0].id); const inv=window.__invoked&&window.__invoked[0]; const pendAlert=(window.__alerts||[]).some(a=>/아직 전송 대기/.test(a));
+    window.__calls.length=0; await arCancelRequest(its[0].id); const after=arItems(c.id).map(i=>[i.request_at,i.biz_push,i.biz_group]); const ups=window.__calls.filter(x=>x.table==='receivable_items'&&x.op==='update').length;
+    its[0].request_at='2026-12-14'; its[0].biz_request_id='R9'; its[0].biz_request_no='TIR-26-0099'; window.__alerts=[]; await arCancelRequest(its[0].id); const blocked=(window.__alerts||[]).some(a=>/이미 경영지원팀 시스템에 올라간/.test(a))&&its[0].request_at==='2026-12-14';
+    its[0].biz_request_id=null; its[0].request_at=null; closeModal();
+    return {btns,inv,pendAlert,after,ups,blocked} })
+  console.log('  t13:',JSON.stringify(t13).slice(0,300))
+  ok(t13.btns.includes('지금 보내기')&&t13.btns.includes('요청 취소')&&t13.btns.some(b=>/취소·다시 요청/.test(b)),'전송 대기 항목: 지금 보내기 · 요청 취소 · 취소·다시 요청 버튼')
+  ok(t13.inv==='biz-sync'&&t13.pendAlert,'지금 보내기 → biz-sync 즉시 호출 · 그래도 대기면 이유 안내')
+  ok(t13.ups===2&&t13.after.every(x=>x[0]==null&&x[1]==null&&x[2]==null),'요청 취소 → 묶음 두 항목 모두 요청일·전송 대기 해제')
+  ok(t13.blocked,'이미 올라간 요청은 취소 막고 경영지원팀에 요청하라고 안내')
   // 10) 대조 기능
   await pg.evaluate(()=>{ window.__invokeData={ok:true,mode:'compare',at:'2026-11-30T05:00:00Z',rows:[
     {site:'대전 파밀리에아파트',contract_id:'x1',seq:1,stage:'공사중',contract_amount:12000000,biz_sync:true,linked:true,match:'linked',their:{id:'B1',complex:'대전 파밀리에',name:'외벽 감리',client:'(주)가나건설',total:12000000},ours:[{kind:'down',amount:6000000,invoice_at:'2026-11-26',paid_amount:null},{kind:'final',amount:6000000}],theirs:[{phase:'downPayment',kinds:['down'],amount:6000000,requestNo:'TIR-26-0003',status:'발행완료',issueDate:'2026-11-26',total:6000000,depSum:6000000,depDate:'2026-11-28'},{phase:'finalPayment',kinds:['final'],amount:6000000}]},

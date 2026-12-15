@@ -22,6 +22,10 @@
 
 콘솔 연동 패널의 **경영지원 데이터 대조** 버튼은 `{ mode: "compare" }` 로 이 함수를 호출합니다. 우리 전체 계약 건을 그쪽 계약과 이름/연결로 맞춰 현장별 발행·입금을 나란히 돌려주며, 우리 표와 그쪽 데이터 어느 쪽도 쓰지 않습니다(로그 1줄만). 연동 전 과거 현장을 연결하거나 두 대시보드가 같은지 확인할 때 씁니다.
 
+## 금액 기준
+
+계약 건의 `vat_mode` 기본은 `excl`(계약서 금액 = 공급가). 공급가를 지급 비율로 나눈 뒤 항목마다 VAT = round(공급가×0.1) 로 합계를 만들고(경영지원팀 '부가세 별도' 계산과 동일), 요청 문서에는 공급가 합·세액 = round(공급가×0.1)·`vatMode: "exclude"` 를 넣습니다. `incl` 로 표시된 특이 계약만 계약금액을 합계로 보고 공급가 = 합계/1.1, `vatMode: "include"`. (`backend/migration-vat-mode.sql`, `backend/data-fix-vat-basis-2026-12-15.sql`)
+
 ## 배포 순서
 
 1. **DB**: Supabase SQL Editor 에서 `backend/migration-biz-sync.sql` 실행 (거래처·연동 칸·캐시·로그·버킷)
@@ -41,7 +45,7 @@
    | `BIZ_JANDI` | (선택) `0` 이면 잔디 알림 끔. 기본은 자동 요청 생성 때 그쪽 잔디 토픽으로 사람이 요청할 때와 같은 알림(웹훅 주소는 그쪽 설정 appSettings/jandi 를 그대로 읽음). |
 
 4. **첫 점검**: 콘솔 → 미수금 관리 → "경영지원 연동" → **지금 동기화**. 로그에 "그쪽 계약 N건 읽음"이 보이면 읽기 연결 완료.
-5. **10분 주기**: `backend/migration-biz-sync.sql` 8) 의 pg_cron 블록을 실행(Extensions 에서 pg_cron · pg_net 켜기, vault 에 비밀값 저장).
+5. **10분 주기**: `backend/biz-sync-cron.sql` 을 고칠 곳 없이 그대로 실행(pg_cron·pg_net 확장 생성, 비밀값을 DB가 만들어 vault 에 보관, 함수는 `public.biz_sync_check` 로 확인). 함수 설정에서 Verify JWT 는 끕니다(함수가 관리자 로그인 또는 비밀값을 스스로 확인).
 
 ## 콘솔에서 쓰는 법
 

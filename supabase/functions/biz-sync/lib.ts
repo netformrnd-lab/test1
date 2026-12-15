@@ -109,8 +109,22 @@ export function nextRequestNumber(existing: string[], now = new Date()): string 
 }
 
 // ───────── 그쪽 문서 만들기 ─────────
+/** 계약 건의 금액 기준: 'excl' = 계약서 금액이 공급가(VAT 미포함) → 합계는 ×1.1 · 'incl' = 이미 VAT 포함 */
+export function grossOf(amount: number, vatMode?: string | null): number { const a = Math.round(Number(amount) || 0); return vatMode === "excl" ? a + Math.round(a * 0.1) : a; }
+/** 계약 건 → 항목별 공급가·합계. excl(계약서 금액 = 공급가): 공급가를 비율로 나눈 뒤 항목마다 VAT = round(공급가×0.1) — 경영지원팀 '부가세 별도' 계산과 동일. incl: 합계를 나누고 공급가 = 합계/1.1 */
+export function itemSplit(contractAmount: number, vatMode: string | null | undefined, ratio: { down: number; mid: number; final: number }): { gross: Record<string, number>; supply: Record<string, number> } {
+  const base = itemAmounts(contractAmount, ratio);
+  const gross: Record<string, number> = {}, supply: Record<string, number> = {};
+  for (const k of ["down", "mid", "final"]) {
+    if (vatMode === "excl") { supply[k] = base[k]; gross[k] = base[k] + Math.round(base[k] * 0.1); }
+    else { gross[k] = base[k]; supply[k] = Math.round(base[k] / 1.1); }
+  }
+  return { gross, supply };
+}
+export function supplyOf(amount: number, vatMode?: string | null): number { const a = Math.round(Number(amount) || 0); return vatMode === "excl" ? a : Math.round(a / 1.1); }
 export interface PushInput {
-  items: { id: string; kind: string; amount: number; request_memo?: string | null; request_by?: string | null; request_at?: string | null }[];
+  items: { id: string; kind: string; amount: number; supply?: number; request_memo?: string | null; request_by?: string | null; request_at?: string | null }[];
+  vatMode?: string | null;
   requestKind: string; // down / mid / final / downAndFinal
   contract: { id: string; title?: string | null; seq?: number | null; contract_date?: string | null; contract_amount?: number | null; biz_contract_id?: string | null };
   apt: { id: string; name: string; address?: string | null; region?: string | null };
@@ -124,7 +138,11 @@ export interface PushInput {
 }
 export function buildRequestDoc(p: PushInput): Record<string, Json> {
   const total = p.items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-  const v = splitVat(total);
+  // 공급가: 계약서가 공급가 기준(excl)이면 항목별 공급가 합(반올림 오차 없음), VAT 포함 기준이면 합계/1.1
+  // excl: 경영지원팀 '부가세 별도'와 같게 공급가 합 → 세액 = round(공급가×0.1) · incl: '부가세 포함'과 같게 합계 → 공급가 = round(합계/1.1)
+  const v = p.vatMode === "excl" && p.items.every((i) => i.supply != null)
+    ? (() => { const amount = p.items.reduce((s, i) => s + (Number(i.supply) || 0), 0); const taxAmount = Math.round(amount * 0.1); return { amount, taxAmount, totalAmount: amount + taxAmount }; })()
+    : splitVat(total);
   const lbl = KIND_LBL[p.requestKind] || p.requestKind;
   const work = p.contract.title ? ` ${p.contract.title}` : "";
   const seq = (p.contract.seq || 1) > 1 ? ` ${p.contract.seq}차` : "";
@@ -135,6 +153,7 @@ export function buildRequestDoc(p: PushInput): Record<string, Json> {
     requesterId: "aptsquare-sync",
     requesterName: by ? `${p.requesterName}(${by})` : p.requesterName,
     status: "요청",
+    vatMode: p.vatMode === "excl" ? "exclude" : "include",   // 그쪽 요청 폼의 '부가세 별도/포함' 선택과 같은 값
     reason: `${p.prefix}${p.apt.name}${work}${seq} 감리 ${lbl} 세금계산서 발행 요청${memo ? " · " + memo : ""}`,
     amount: v.amount,
     taxAmount: v.taxAmount,
